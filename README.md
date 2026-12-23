@@ -1,10 +1,8 @@
 # ao: cost optimizer for AI coding agents
 
-[![ci](https://github.com/rushown/agentoptimize/actions/workflows/ci.yml/badge.svg)](https://github.com/rushown/agentoptimize/actions/workflows/ci.yml)
-
 `ao` reduces the tokens Claude Code sends and pays for, and gives it checked facts about your repository. It is one Rust binary that works as a Claude Code hook, a local API proxy and a project memory.
 
-**Status: beta.** It is tested against a mock API with the real Claude Code client. It has not yet had a long session against the live API, so check `ao gain` on your own work before relying on it. Linux and macOS only.
+**Status: beta.** It is tested against a mock API with the real Claude Code client. It has not yet had a long session against the live API, so check `ao gain` on your own work before relying on it. Developed and tested on Linux. macOS should work but is untested; Windows is not supported.
 
 **Contents:** [Quick start](#quick-start) · [What it does](#what-it-does) · [How it works](#how-it-works) · [Commands](#commands) · [Configuration](#configuration) · [Safety](#safety) · [Limits](#limits) · [Development](#development)
 
@@ -128,6 +126,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
+
+Run these before pushing: CI does not run automatically. It can be started by hand from the Actions tab.
 
 | Path | Contents |
 |---|---|
