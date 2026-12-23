@@ -1,0 +1,6 @@
+# Override: mount your projects read-only at their host path so the containerised
+# proxy can build the repo map and verify notes against real files.
+services:
+  ao:
+    volumes:
+      - "${AO_PROJECTS:?set AO_PROJECTS to the directory holding your repos}:${AO_PROJECTS}:ro"

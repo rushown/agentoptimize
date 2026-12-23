@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walking Pelican</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:linear-gradient(#8fd3ff,#e8f7ff 75%,#f4d999 75%,#e6c277)}
+#walker{position:absolute;bottom:18%;left:0;width:min(300px,60vw);animation:walk 12s linear infinite}
+#walker svg{display:block;width:100%;overflow:visible}
+@keyframes walk{from{transform:translateX(-110%)}to{transform:translateX(100vw)}}
+.leg{animation:step .9s ease-in-out infinite;transform-origin:150px 190px}
+.far{transform-origin:175px 190px;animation-delay:-.45s;filter:brightness(.8)}
+@keyframes step{0%,100%{transform:rotate(25deg)}50%{transform:rotate(-25deg)}}
+.body{animation:bounce .45s ease-in-out infinite alternate}
+@keyframes bounce{to{transform:translateY(-6px)}}
+.head{animation:bob .9s ease-in-out infinite;transform-origin:200px 150px}
+@keyframes bob{0%,50%,100%{transform:translate(0,0)}25%,75%{transform:translate(8px,4px) rotate(5deg)}}
+.wing{animation:flap .6s ease-in-out infinite alternate;transform-origin:175px 135px}
+@keyframes flap{from{transform:rotate(-8deg)}to{transform:rotate(28deg)}}
+</style>
+</head>
+<body>
+<div id="walker">
+<svg viewBox="0 0 320 260" role="img" aria-label="A cartoon pelican walking">
+ <g stroke="#333" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+  <g class="leg far"><path d="M171 185h8v55h22q4 10-6 10h-24z" fill="#f59a23"/></g>
+  <g class="leg"><path d="M146 185h8v55h22q4 10-6 10h-24z" fill="#f59a23"/></g>
+  <g class="body">
+   <path d="M90 150L45 130l15 25-22 8 55 15z" fill="#fff"/>
+   <ellipse cx="150" cy="155" rx="75" ry="48" fill="#fff"/>
+   <g class="head">
+    <path d="M185 145C225 125 190 95 205 65l32 5c-12 30 25 55-20 105z" fill="#fff"/>
+    <path d="M230 68L308 90Q280 135 232 100z" fill="#ffb52e"/>
+    <path d="M230 55L310 85q2 10-6 8l-74-13z" fill="#ff8c1a"/>
+    <circle cx="220" cy="60" r="23" fill="#fff"/>
+    <path d="M205 40q-8-18-20-14 10 6 9 20" fill="#fff"/>
+    <circle cx="227" cy="54" r="5" fill="#222" stroke="none"/>
+    <circle cx="229" cy="52" r="1.8" fill="#fff" stroke="none"/>
+   </g>
+   <g class="wing"><path d="M180 133C140 115 95 140 80 175q25-2 30-8 0 12 8 14 12-4 18-12 2 10 10 9 45-10 34-45z" fill="#dfe6ee"/></g>
+  </g>
+ </g>
+</svg>
+</div>
+</body>
+</html>

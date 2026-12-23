@@ -1,0 +1,16 @@
+[package]
+name = "ao-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ao-core.workspace = true
+anyhow.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+ignore.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

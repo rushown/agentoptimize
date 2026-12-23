@@ -1,0 +1,29 @@
+[package]
+name = "ao"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Cost optimizer for AI coding agents: output filtering, grounded memory, caching-aware proxy and routing."
+
+[[bin]]
+name = "ao"
+path = "src/main.rs"
+
+[dependencies]
+ao-core.workspace = true
+ao-filters.workspace = true
+ao-memory.workspace = true
+ao-proxy.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

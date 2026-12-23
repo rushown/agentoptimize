@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walking Pelican</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: linear-gradient(#8fd6f5 0%, #d9f3fb 55%, #3fa7c9 55%, #6cc5d9 72%, #f6dfa4 72%, #e8c67c 100%); }
+  .sun { position: absolute; top: 7%; right: 10%; width: 90px; height: 90px; border-radius: 50%; background: #ffe27a; box-shadow: 0 0 50px #ffe27a; }
+  .cloud { position: absolute; width: 130px; height: 38px; border-radius: 40px; background: #fff; opacity: .9; animation: drift 60s linear infinite; }
+  .cloud::before { content: ""; position: absolute; left: 28px; top: -28px; width: 62px; height: 62px; border-radius: 50%; background: #fff; }
+  .c1 { top: 14%; } .c2 { top: 28%; animation-delay: -32s; scale: .7; }
+  @keyframes drift { from { transform: translateX(-200px); } to { transform: translateX(calc(100vw + 200px)); } }
+
+  .walker { position: absolute; left: 0; bottom: 9%; width: min(340px, 60vw); animation: walk 14s linear infinite; }
+  .walker svg { display: block; width: 100%; overflow: visible; }
+  @keyframes walk { from { transform: translateX(-110%); } to { transform: translateX(105vw); } }
+
+  /* Origins are in SVG user units (view-box) */
+  svg g { transform-box: view-box; }
+  .body { animation: bounce .5s ease-in-out infinite alternate; }
+  .head { transform-origin: 205px 150px; animation: bob .5s ease-in-out infinite alternate; }
+  .pouch { transform-origin: 236px 78px; animation: jiggle .5s ease-in-out infinite alternate; }
+  .wing { transform-origin: 172px 150px; animation: flap .5s ease-in-out infinite alternate; }
+  .thigh { animation: thigh 1s ease-in-out infinite; }
+  .shin { animation: shin 1s ease-in-out infinite; }
+  .near .thigh, .thigh.near { transform-origin: 150px 205px; }
+  .thigh.far { transform-origin: 132px 205px; }
+  .near .shin { transform-origin: 150px 238px; }
+  .far .shin { transform-origin: 132px 238px; }
+  .far, .far .shin { animation-delay: -.5s; }
+  @keyframes bounce { to { transform: translateY(-6px); } }
+  @keyframes bob { from { transform: rotate(-4deg); } to { transform: translate(5px, 3px) rotate(5deg); } }
+  @keyframes jiggle { to { transform: scaleY(1.15); } }
+  @keyframes flap { from { transform: rotate(-8deg); } to { transform: rotate(48deg); } }
+  @keyframes thigh { 0%, 100% { transform: rotate(-26deg); } 50% { transform: rotate(26deg); } }
+  @keyframes shin { 0%, 50%, 100% { transform: rotate(0); } 75% { transform: rotate(42deg); } }
+  .lid { opacity: 0; animation: blink 3.5s infinite; }
+  @keyframes blink { 0%, 94%, 100% { opacity: 0; } 95%, 98% { opacity: 1; } }
+  .shadow { fill: #000; opacity: .15; }
+</style>
+</head>
+<body>
+<div class="sun"></div><div class="cloud c1"></div><div class="cloud c2"></div>
+<div class="walker">
+<svg viewBox="0 0 360 290" role="img" aria-label="Cartoon pelican walking">
+  <ellipse class="shadow" cx="145" cy="281" rx="85" ry="7"/>
+  <g class="thigh far" fill="none" stroke="#d07a1e" stroke-width="9" stroke-linecap="round">
+    <path d="M132 200V238"/>
+    <g class="shin"><path d="M132 238V274"/><path d="M126 272L164 279H128Z" fill="#d07a1e" stroke-width="5" stroke-linejoin="round"/></g>
+  </g>
+  <g class="body" stroke="#4a5560" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M78 158L26 140L40 160L22 168L44 178L36 192L88 190Z" fill="#dfe6ea"/>
+    <g class="head">
+      <path d="M176 182C214 168 186 128 192 92C196 50 250 46 252 82C253 104 228 106 226 124C224 154 240 180 206 206Z" fill="#fff"/>
+      <path d="M200 60Q184 48 176 54Q186 58 190 68Q178 66 174 74Q186 74 194 80" fill="#fff"/>
+      <g class="pouch"><path d="M236 86C242 138 300 138 346 98Z" fill="#ffb84d"/></g>
+      <path d="M238 74Q296 80 350 94Q354 102 344 102Q290 96 236 91Z" fill="#f58f29"/>
+      <circle cx="227" cy="73" r="9" fill="#fff"/>
+      <circle cx="230" cy="74" r="4.5" fill="#222" stroke="none"/>
+      <circle cx="231.500" cy="72" r="1.500" fill="#fff" stroke="none"/>
+      <circle class="lid" cx="227" cy="73" r="9" fill="#dfe6ea"/>
+    </g>
+    <path d="M70 165C84 122 160 118 200 146C232 170 214 220 150 222C104 223 74 204 70 165Z" fill="#fff"/>
+    <path d="M190 146C222 168 210 206 172 217" fill="none" stroke="none"/>
+    <g class="wing">
+      <path d="M176 146C140 130 96 140 52 174L72 176L62 190L86 188L82 202L106 196C140 200 176 184 176 146Z" fill="#cfd9df"/>
+      <path d="M72 176L104 168M86 188L116 178" fill="none"/>
+    </g>
+  </g>
+  <g class="thigh near" fill="none" stroke="#f58f29" stroke-width="9" stroke-linecap="round">
+    <path d="M150 214V238"/>
+    <g class="shin"><path d="M150 238V274"/><path d="M144 272L182 279H146Z" fill="#f58f29" stroke-width="5" stroke-linejoin="round"/></g>
+  </g>
+</svg>
+</div>
+</body>
+</html>

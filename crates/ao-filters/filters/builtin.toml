@@ -1,0 +1,113 @@
+# Built-in output filters. Each table is applied to the output of a matching
+# command *before* the agent reads it. See docs/guide.md for the DSL.
+# Stages: replace -> match_output (success only) -> strip/keep_lines
+#         -> truncate_lines_at -> head/tail_lines -> max_lines -> on_empty
+# On a non-zero exit code only replace/strip/truncate stages run, with caps
+# tripled, so failures keep their detail.
+
+[filters.git-status]
+match_command = '^git\s+status\b'
+strip_lines_matching = ['^\s*\(use "git ', '^\s*\(commit or discard', '^\s*\(create/copy files']
+max_lines = 120
+
+[filters.git-log]
+match_command = '^git\s+log\b'
+truncate_lines_at = 200
+max_lines = 150
+
+[filters.git-diff]
+match_command = '^git\s+(diff|show)\b'
+truncate_lines_at = 300
+max_lines = 500
+
+[filters.git-transport]
+match_command = '^git\s+(push|pull|fetch|clone|checkout|switch)\b'
+strip_lines_matching = [
+  '^(remote: )?(Enumerating|Counting|Compressing|Total|Resolving|Receiving|Writing|Delta compression) ',
+  '^Unpacking objects',
+]
+
+[filters.cargo]
+match_command = '^cargo\s+(build|check|clippy|test|run|doc|bench)\b'
+strip_lines_matching = [
+  '^\s*(Compiling|Downloaded|Downloading|Fresh|Blocking|Updating|Locking|Adding|Finished|Documenting|Checking) ',
+  '^test .* \.\.\. ok$',
+  '^\s*Running (unittests|tests/|benches/)',
+  '^\s*$',
+]
+max_lines = 250
+
+[filters.npm-install]
+match_command = '^(npm|pnpm|yarn|bun)\s+(install|i|ci|add|update|upgrade)\b'
+strip_lines_matching = ['^npm (warn|notice)', '^\s*(Progress|Packages|Lockfile|Already up)', '^[\\|/-]\s*$']
+tail_lines = 25
+head_lines = 5
+
+[filters.node-test]
+match_command = '^(npm|pnpm|yarn|bun)\s+(run\s+)?(test|build|lint)\b|^(jest|vitest|tsc|eslint)\b|^npx\s+(jest|vitest|tsc|eslint)\b'
+strip_lines_matching = ['^\s*(✓|√|PASS)\s', '^\s*$']
+truncate_lines_at = 300
+max_lines = 250
+
+[filters.pip-install]
+match_command = '^(pip3?|python3?\s+-m\s+pip|uv\s+pip|poetry)\s+(install|add|sync)\b'
+strip_lines_matching = [
+  '^\s*(Downloading|Using cached|Collecting|Requirement already satisfied|Preparing metadata|Building wheel|Created wheel|Stored in directory|Installing build)',
+  '^\s*(━|─|\|)',
+]
+tail_lines = 20
+head_lines = 3
+
+[filters.pytest]
+match_command = '^(python3?\s+-m\s+)?(pytest|py\.test)\b|^uv\s+run\s+pytest\b'
+strip_lines_matching = [
+  '^(platform|rootdir|plugins|cachedir|configfile|collected|benchmark)\b',
+  '^\S+\.py\s+[\.sx]+\s*(\[\s*\d+%\])?\s*$',
+  '^\s*$',
+]
+truncate_lines_at = 300
+max_lines = 300
+
+[filters.go-test]
+match_command = '^go\s+(test|build|vet)\b'
+strip_lines_matching = ['^=== (RUN|PAUSE|CONT|NAME)', '^\s*--- PASS', '^PASS$', '^\?\s+\S+\s+\[no test files\]']
+max_lines = 250
+
+[filters.docker-build]
+match_command = '^(docker|podman)\s+(buildx?\s+build|build|compose\s+build)\b'
+strip_lines_matching = ['^#\d+\s+(DONE|CACHED)', '^#\d+\s+sha256:', '^#\d+\s+\[internal\]', '^#\d+\s+transferring', '^#\d+\s+resolve ']
+tail_lines = 80
+head_lines = 10
+
+[filters.docker-logs]
+match_command = '^(docker|podman|kubectl)\s+(compose\s+)?logs\b'
+head_lines = 20
+tail_lines = 200
+truncate_lines_at = 400
+
+[filters.make]
+match_command = '^(make|gmake|cmake|ninja)\b'
+strip_lines_matching = ['^make\[\d+\]: (Entering|Leaving) directory', '^\[\s*\d+%\]']
+max_lines = 250
+
+[filters.terraform]
+match_command = '^(terraform|tofu)\s+(plan|apply|refresh)\b'
+strip_lines_matching = [': Refreshing state', ': Reading\.\.\.', ': Read complete']
+max_lines = 300
+
+[filters.listing]
+match_command = '^(find|ls\s+-\S*R|tree)\b'
+truncate_lines_at = 240
+head_lines = 120
+tail_lines = 40
+
+[filters.recursive-grep]
+match_command = '^(grep|rg|ag|ack)\b'
+truncate_lines_at = 300
+max_lines = 150
+
+[filters.curl]
+match_command = '^(curl|wget|http)\b'
+strip_lines_matching = ['^\s*%\s+Total', '^\s*Dload', '^\s*\d+\s+\d+\s+\d+\s+\d+\s+\d+']
+truncate_lines_at = 500
+max_lines = 200

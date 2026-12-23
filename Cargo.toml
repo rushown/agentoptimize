@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = ["crates/ao-core", "crates/ao-filters", "crates/ao-memory", "crates/ao-proxy", "crates/ao-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.89"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "0.8"
+regex = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+sha2 = "0.10"
+hex = "0.4"
+libc = "0.2"
+dirs = "5"
+ignore = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+futures-util = "0.3"
+bytes = "1"
+http = "1"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+
+ao-core = { path = "crates/ao-core" }
+ao-filters = { path = "crates/ao-filters" }
+ao-memory = { path = "crates/ao-memory" }
+ao-proxy = { path = "crates/ao-proxy" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3

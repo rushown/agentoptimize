@@ -1,0 +1,27 @@
+# Run the proxy in a container:   docker compose up -d --build
+# Then point Claude Code at it:   ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
+#
+# Optional repo-aware memory (repo map, verified notes): also mount your code
+# READ-ONLY at the same absolute path it has on the host:
+#   AO_PROJECTS=$HOME/code docker compose -f docker-compose.yml -f docker-compose.projects.yml up -d
+services:
+  ao:
+    build: .
+    image: ao:latest
+    ports:
+      - "127.0.0.1:8787:8787"          # loopback only; never publish this to a network
+    environment:
+      AO_PUBLIC_URL: "http://127.0.0.1:8787"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"   # only needed if you configure that provider
+    volumes:
+      - ao-data:/data
+      - ./config:/config:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+volumes:
+  ao-data:
