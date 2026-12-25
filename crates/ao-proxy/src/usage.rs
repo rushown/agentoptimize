@@ -16,6 +16,30 @@ pub struct UsageTap {
 
 fn usage_from(u: &Value) -> Usage {
     let g = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+    // OpenAI counts cached tokens inside the input total; Anthropic does not.
+    for (input, output, details) in [
+        ("input_tokens", "output_tokens", "input_tokens_details"),
+        (
+            "prompt_tokens",
+            "completion_tokens",
+            "prompt_tokens_details",
+        ),
+    ] {
+        if u.get("prompt_tokens").is_some() == (input == "prompt_tokens")
+            && (u.get(details).is_some() || input == "prompt_tokens")
+        {
+            let cached = u
+                .pointer(&format!("/{details}/cached_tokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            return Usage {
+                input: g(input).saturating_sub(cached),
+                output: g(output),
+                cache_read: cached,
+                cache_write: 0,
+            };
+        }
+    }
     Usage {
         input: g("input_tokens"),
         output: g("output_tokens"),
@@ -68,7 +92,30 @@ impl UsageTap {
                     self.usage.merge_max(usage_from(u));
                 }
             }
+            // OpenAI Responses, then Chat Completions (whose chunks have no `type`).
+            Some("response.completed" | "response.incomplete" | "response.failed") => {
+                if let Some(u) = v.pointer("/response/usage") {
+                    self.usage.merge_max(usage_from(u));
+                }
+            }
+            None => self.untyped(&v),
             _ => {}
+        }
+    }
+
+    /// JSON bodies, and stream chunks of the formats that do not name their events.
+    fn untyped(&mut self, v: &Value) {
+        if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+            self.usage.merge_max(usage_from(u));
+        } else if let Some(u) = v.get("usageMetadata") {
+            let g = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let cached = g("cachedContentTokenCount");
+            self.usage.merge_max(Usage {
+                input: g("promptTokenCount").saturating_sub(cached),
+                output: g("candidatesTokenCount") + g("thoughtsTokenCount"),
+                cache_read: cached,
+                cache_write: 0,
+            });
         }
     }
 
@@ -79,9 +126,7 @@ impl UsageTap {
                 self.line(&rest);
             }
         } else if let Ok(v) = serde_json::from_slice::<Value>(&self.body) {
-            if let Some(u) = v.get("usage") {
-                self.usage.merge_max(usage_from(u));
-            }
+            self.untyped(&v);
         }
         self.usage
     }
@@ -111,6 +156,33 @@ mod tests {
         t.feed(br#"{"usage":{"input_tokens":3,"output_tokens":4}}"#);
         let u = t.finish();
         assert_eq!((u.input, u.output), (3, 4));
+    }
+
+    #[test]
+    fn openai_usage_separates_cached_tokens() {
+        for line in [
+            r#"{"type":"response.completed","response":{"usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":600},"output_tokens":20}}}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":1000,"prompt_tokens_details":{"cached_tokens":600},"completion_tokens":20}}"#,
+        ] {
+            let mut t = UsageTap::new(true);
+            t.feed(b"data: {\"choices\":[],\"usage\":null}\n\n");
+            t.feed(format!("data: {line}\n\ndata: [DONE]\n\n").as_bytes());
+            let u = t.finish();
+            assert_eq!((u.input, u.cache_read, u.output), (400, 600, 20), "{line}");
+        }
+    }
+
+    #[test]
+    fn gemini_usage_counts_thoughts_as_output() {
+        let body = br#"{"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":600,"candidatesTokenCount":20,"thoughtsTokenCount":5}}"#;
+        let mut json = UsageTap::new(false);
+        json.feed(body);
+        let mut sse = UsageTap::new(true);
+        sse.feed(&[b"data: ", &body[..], b"\n\n"].concat());
+        for t in [json, sse] {
+            let u = t.finish();
+            assert_eq!((u.input, u.cache_read, u.output), (400, 600, 25));
+        }
     }
 
     #[test]

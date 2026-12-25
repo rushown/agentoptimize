@@ -41,21 +41,7 @@ pub fn run() -> Result<i32> {
             .is_ok(),
         "git available (needed for working-tree verification)".into(),
     );
-    let settings = std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join(".claude/settings.json"))
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_default();
-    check(
-        settings.contains("hook pre-tool-use"),
-        "Claude Code hooks installed (run `ao init`)".into(),
-    );
-    check(
-        std::process::Command::new("claude")
-            .arg("--version")
-            .output()
-            .is_ok(),
-        "`claude` on PATH".into(),
-    );
+    println!("[info] to connect an agent, see `ao guide`");
     let addr = cfg.server.bind.replace("0.0.0.0", "127.0.0.1");
     let up = crate::launch::health(Some(addr.clone())) == 0;
     println!(
@@ -64,7 +50,7 @@ pub fn run() -> Result<i32> {
         if up {
             "running"
         } else {
-            "not running — `ao claude` or `ao proxy` starts it"
+            "not running — `ao with <agent>` or `ao proxy` starts it"
         }
     );
     for (name, p) in &cfg.providers {

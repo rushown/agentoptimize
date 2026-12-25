@@ -48,13 +48,15 @@ pub fn process(
     }
     let mut blob_id = None;
     if omitted {
-        if let Some(db) = db {
-            if let Ok(id) = ao_core::blobs::put(db, "command", raw) {
+        match db.map(|db| ao_core::blobs::put(db, "command", raw)) {
+            Some(Ok(id)) => {
                 out.push_str(&format!(
                     "\n[ao: output truncated — full text: `ao show {id}` (part: `--lines A-B`, search: `--grep PATTERN`)]"
                 ));
                 blob_id = Some(id);
             }
+            // Nowhere to keep the original, so cutting would lose it for good.
+            _ => out = normalized,
         }
     }
     if out.len() >= raw_bytes + 200 {
@@ -87,6 +89,14 @@ mod tests {
         let p = process(&set, None, "echo hi", "hello\nworld", 0);
         assert_eq!(p.text, "hello\nworld");
         assert!(p.filter.is_none());
+    }
+
+    #[test]
+    fn nothing_is_cut_when_the_original_cannot_be_stored() {
+        let set = FilterSet::builtin_only();
+        let big: String = (0..2000).map(|i| format!("row {i}\n")).collect();
+        let p = process(&set, None, "some-tool", &big, 0);
+        assert!(p.text.contains("row 1000") && !p.text.contains("[ao:"));
     }
 
     #[test]

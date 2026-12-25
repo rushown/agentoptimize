@@ -263,7 +263,7 @@ impl FilterSet {
     /// Deliberately conservative: only plain finite commands that a filter
     /// knows. Anything that could change shell state, stream interactively or
     /// whose output is piped/redirected is left alone.
-    pub fn should_wrap(&self, command: &str) -> bool {
+    pub fn should_filter(&self, command: &str) -> bool {
         let c = command.trim();
         if c.is_empty() || c.starts_with("ao ") || c.contains("ao run") {
             return false;
@@ -323,15 +323,15 @@ mod tests {
     #[test]
     fn wrap_rules_are_conservative() {
         let set = FilterSet::builtin_only();
-        assert!(set.should_wrap("cargo test"));
-        assert!(set.should_wrap("git status && cargo build"));
-        assert!(!set.should_wrap("cargo test | tee out.txt"));
-        assert!(!set.should_wrap("cargo test > out.txt"));
-        assert!(!set.should_wrap("cd sub && cargo test"));
-        assert!(!set.should_wrap("cargo run &"));
-        assert!(!set.should_wrap("ao run -c 'cargo test'"));
-        assert!(!set.should_wrap("echo hi"));
-        assert!(!set.should_wrap("cargo test $(whoami)"));
+        assert!(set.should_filter("cargo test"));
+        assert!(set.should_filter("git status && cargo build"));
+        assert!(!set.should_filter("cargo test | tee out.txt"));
+        assert!(!set.should_filter("cargo test > out.txt"));
+        assert!(!set.should_filter("cd sub && cargo test"));
+        assert!(!set.should_filter("cargo run &"));
+        assert!(!set.should_filter("ao run -c 'cargo test'"));
+        assert!(!set.should_filter("echo hi"));
+        assert!(!set.should_filter("cargo test $(whoami)"));
     }
 
     #[test]

@@ -1,34 +1,42 @@
 # ao: cost optimizer for AI coding agents
 
-`ao` reduces the tokens Claude Code sends and pays for, and gives it checked facts about your repository. It is one Rust binary that works as a Claude Code hook, a local API proxy and a project memory.
+`ao` reduces the tokens a coding agent sends and pays for, and gives it checked facts about your repository. It is one Rust binary with three parts: an output filter, a local API proxy and a project memory.
 
-**Status: beta.** It is tested against a mock API with the real Claude Code client. It has not yet had a long session against the live API, so check `ao gain` on your own work before relying on it. Developed and tested on Linux. macOS should work but is untested; Windows is not supported.
+It works with any agent that uses the Anthropic, OpenAI or Gemini API format, including your own, and installs itself into none of them. An agent can [connect itself](docs/integrations.md).
+
+**Status: beta.** It is tested against mock APIs with the real Claude Code, Codex, Gemini CLI and OpenCode clients. It has not yet had a long session against a live API, so check `ao gain` on your own work before relying on it. Developed and tested on Linux. macOS should work but is untested; Windows is not supported.
 
 **Contents:** [Quick start](#quick-start) · [What it does](#what-it-does) · [How it works](#how-it-works) · [Commands](#commands) · [Configuration](#configuration) · [Safety](#safety) · [Limits](#limits) · [Development](#development)
 
 ## Quick start
 
-You need [Rust](https://rustup.rs) 1.89 or newer, git, and [Claude Code](https://claude.com/claude-code).
+You need [Rust](https://rustup.rs) 1.89 or newer and git.
 
 ```bash
 git clone https://github.com/rushown/agentoptimize
 cd agentoptimize
 cargo install --locked --path crates/ao-cli   # installs `ao` into ~/.cargo/bin
 
-ao init      # adds the hooks to ~/.claude/settings.json (a backup is made)
 ao doctor    # checks the setup
-ao claude    # starts the proxy if needed, then Claude Code through it
 ```
 
-Restart any Claude Code session that was already open. After working for a while:
+Nothing is connected yet, and `ao` changes no agent's settings. Tell your agent:
+
+> Run `ao guide` and connect yourself to ao.
+
+Or try the proxy by hand:
+
+```bash
+ao with claude      # or codex, gemini, opencode, or any command
+```
+
+Some agents also need a base URL in their settings: see [docs/integrations.md](docs/integrations.md). After working for a while:
 
 ```bash
 ao gain      # usage, cache hit ratio and estimated savings
 ```
 
-You can use either half alone. `ao init` with plain `claude` only filters command output; `ao claude` without `ao init` only uses the proxy.
-
-To undo everything, run `ao init --uninstall`, stop the proxy, and delete `~/.local/share/ao` and `~/.config/ao` (Linux paths).
+To undo everything, remove what you added to your agent, stop the proxy, and delete `~/.local/share/ao`, `~/.config/ao` and `/tmp/ao-<your user id>` (Linux paths).
 
 Prefer a container? See [Docker](docs/guide.md#install).
 
@@ -49,15 +57,15 @@ In a small early test (two runs each, Claude Sonnet, about 20k tokens of noisy t
 ## How it works
 
 ```
-Claude Code ── Bash command ──► ao hook ──► ao run ──► filtered output ──► agent
-     │                                         └─ original kept for `ao show <id>`
+agent ── command output ──► ao hook / ao pipe / ao run ──► shorter output
+     │                              └─ original kept for `ao show <id>`
      │
      └─ API request ──► ao proxy ──► trim large tool results
                                      add output rules and project memory
                                      apply routing rules
                                         │
                                         ▼
-                             Anthropic (or a provider you chose)
+                     Anthropic, OpenAI, Gemini or a provider you chose
                                         │
                         reply streamed back unchanged, usage recorded
 ```
@@ -66,8 +74,11 @@ Claude Code ── Bash command ──► ao hook ──► ao run ──► fil
 
 | Command | Purpose |
 |---|---|
-| `ao init [--uninstall]` | Add or remove the Claude Code hooks |
-| `ao claude [args]` | Start Claude Code through the proxy |
+| `ao guide` | Print how to connect an agent |
+| `ao with <command>` | Start any agent through the proxy |
+| `ao hook` | Agent hook: shorten command output, refresh the project map |
+| `ao run -c "<cmd>"` | Run a command and print its filtered output |
+| `ao pipe -c "<cmd>"` | Filter output you already captured (stdin to stdout) |
 | `ao gain [--days N] [--json]` | Usage and savings |
 | `ao doctor` | Check the installation |
 | `ao show <id> [--lines A-B] [--grep RE]` | Print output that was trimmed |
@@ -89,13 +100,14 @@ cp config/ao.example.toml ~/.config/ao/ao.toml
 
 On macOS the folder is `~/Library/Application Support/ao`; `ao doctor` prints the exact path. No prices are built in, so `ao gain` shows dollars only after you fill in `[pricing.*]`.
 
-To turn it off for one session, start plain `claude` with `AO_DISABLE=1`.
+To turn the hook off for one session, start the agent with `AO_DISABLE=1`. To skip the proxy, start the agent without `ao with`, or remove the base URL if you put it in the agent's settings.
 
 ## Safety
 
 - **Errors don't block you.** If a hook or request rewrite fails, the original goes through untouched.
-- **File contents are never changed.** `Read`, `Edit` and `Write` results are left alone, and failed tool results are never cut.
-- **Your permission rules still apply.** The hook never allows a command you had not allowed.
+- **File contents are never changed.** `Read`, `Edit` and `Write` results are left alone, and so are shell commands that print a file in OpenAI- and Gemini-format requests. Failed tool results are never cut.
+- **Your permission rules still apply.** The hook runs after a command and never changes one, so it cannot allow what you blocked. Do not put `ao run` on an always-allow list: it runs whatever it is given.
+- **Cuts can be undone.** Long output is only cut when the original could be stored, even inside an agent's sandbox. Filters also drop known noise, such as compile progress and passing tests, without a marker.
 - **Credentials stay put.** Your Anthropic key is never sent to another provider, and upstream redirects are not followed.
 - **Local only.** The proxy listens on loopback and refuses requests from web pages. Its database is readable only by you.
 
@@ -104,8 +116,9 @@ To turn it off for one session, start plain `claude` with `AO_DISABLE=1`.
 ## Limits
 
 - The proxy has no login, so other users on the same machine can reach it. Never expose it to a network.
+- Routing rules and cache breakpoints apply to Anthropic-format requests only.
 - Routing sends your prompts to the provider you pick. Check its data terms first.
-- The hook skips pipes, redirects, `cd`, background and multi-line commands.
+- The hook skips failed commands, pipes, redirects, `cd`, background and multi-line commands.
 - A server left running by a filtered command may die on its next write unless its output goes to a file.
 - The symbol map and dependency graph use patterns, not a real parser, so they can miss things. Go imports are not graphed.
 - Notes catch outdated facts about your repository. They don't make the model's reasoning correct.
@@ -114,6 +127,7 @@ To turn it off for one session, start plain `claude` with `AO_DISABLE=1`.
 
 | I want to… | Read |
 |---|---|
+| Connect an agent | [docs/integrations.md](docs/integrations.md) |
 | Set up Docker, add a provider or write a filter | [docs/guide.md](docs/guide.md) |
 | Fix a problem | [Troubleshooting](docs/guide.md#troubleshooting) |
 | See every setting | [config/ao.example.toml](config/ao.example.toml) |
@@ -131,14 +145,14 @@ Run these before pushing: CI does not run automatically. It can be started by ha
 
 | Path | Contents |
 |---|---|
-| `crates/ao-cli` | The `ao` binary: hooks, installer, launcher, reports |
-| `crates/ao-proxy` | Request rewriting, routing, streaming |
-| `crates/ao-filters` | Output filters and `ao run` |
+| `crates/ao-cli` | The `ao` binary: hook, launcher, reports |
+| `crates/ao-proxy` | Request rewriting (Anthropic, OpenAI and Gemini formats), routing, streaming |
+| `crates/ao-filters` | Output filters, `ao run` and `ao pipe` |
 | `crates/ao-memory` | File and symbol index, notes, dependency graph |
 | `crates/ao-core` | Config, SQLite storage, usage records, pricing |
 | `examples` | Two pages from one prompt, made with and without `ao` |
 
-Pushing a tag such as `v0.1.0` builds binaries into a draft release.
+Pushing a tag such as `v0.2.0` builds binaries into a draft release.
 
 ## License
 

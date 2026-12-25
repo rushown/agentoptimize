@@ -518,3 +518,98 @@ async fn malformed_body_is_forwarded_unmodified() {
         .unwrap();
     assert_eq!(mock.seen.lock().unwrap()[0].2, b"{not json");
 }
+
+fn codex_request() -> Value {
+    let log: String = (0..4000).map(|i| format!("log line {i}\n")).collect();
+    json!({"model":"gpt-x","stream":true,"tools":[{"type":"function","name":"exec_command"}],"input":[
+        {"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]},
+        {"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"make\"}"},
+        {"type":"function_call_output","call_id":"c1","output":log}]})
+}
+
+#[tokio::test]
+async fn openai_requests_are_rewritten_and_sent_to_the_right_upstream() {
+    let (api, api_mock) = spawn_mock().await;
+    let (chatgpt, chatgpt_mock) = spawn_mock().await;
+    let mut cfg = Config::default();
+    cfg.server.upstream = "http://127.0.0.1:1".into();
+    cfg.server.openai_upstream = format!("{api}/v1");
+    cfg.server.chatgpt_upstream = format!("{chatgpt}/codex/");
+    let (px, st) = spawn_proxy(cfg).await;
+    let c = reqwest::Client::new();
+    let url = format!("{px}/openai/v1/responses");
+
+    let send = |r: reqwest::RequestBuilder| async { r.send().await.unwrap().status() };
+    let req = c.post(&url).bearer_auth("sk-x").json(&codex_request());
+    assert_eq!(send(req).await, 200);
+    // zstd frame holding one raw block, as Codex sends with a ChatGPT sign-in.
+    let plain = serde_json::to_vec(&codex_request()).unwrap();
+    let mut z = vec![0x28, 0xB5, 0x2F, 0xFD, 0xA0];
+    z.extend((plain.len() as u32).to_le_bytes());
+    z.extend(&(((plain.len() as u32) << 3) | 1).to_le_bytes()[..3]);
+    z.extend(&plain);
+    let req = c
+        .post(&url)
+        .header("chatgpt-account-id", "a")
+        .header("content-encoding", "zstd")
+        .body(z);
+    assert_eq!(send(req).await, 200);
+    assert_eq!(send(c.get(format!("{px}/openai/v1/models?a=b"))).await, 200);
+
+    let api_seen = api_mock.seen.lock().unwrap().clone();
+    let gpt_seen = chatgpt_mock.seen.lock().unwrap().clone();
+    assert_eq!((api_seen.len(), gpt_seen.len()), (2, 1));
+    assert_eq!(api_seen[0].0, "/v1/responses");
+    assert_eq!(api_seen[0].1["authorization"], "Bearer sk-x");
+    assert_eq!(api_seen[1].0, "/v1/models");
+    assert_eq!(gpt_seen[0].0, "/codex/responses");
+    assert!(!gpt_seen[0].1.contains_key("content-encoding"));
+    for body in [&api_seen[0].2, &gpt_seen[0].2] {
+        let v: Value = serde_json::from_slice(body).unwrap();
+        assert!(v["input"][0].to_string().contains("<ao-guidelines>"));
+        assert!(v["input"][3]["output"].as_str().unwrap().contains("[ao:"));
+    }
+    assert_eq!(wait_for_requests(&st, 2).await.requests, 2);
+}
+
+#[tokio::test]
+async fn openai_websocket_attempt_gets_426_so_the_client_uses_http() {
+    let (px, _st) = spawn_proxy(Config::default()).await;
+    let r = reqwest::Client::new()
+        .get(format!("{px}/openai/v1/responses"))
+        .header("connection", "Upgrade")
+        .header("upgrade", "websocket")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 426);
+}
+
+#[tokio::test]
+async fn gemini_requests_are_rewritten_and_keep_their_path_and_key() {
+    let (up, mock) = spawn_mock().await;
+    let mut cfg = Config::default();
+    cfg.server.gemini_upstream = up;
+    let (px, st) = spawn_proxy(cfg).await;
+    let body = json!({"tools":[{"functionDeclarations":[]}],
+        "contents":[{"role":"user","parts":[{"text":"hi"}]}]});
+    let r = reqwest::Client::new()
+        .post(format!(
+            "{px}/gemini/v1beta/models/gemini-x:streamGenerateContent?alt=sse"
+        ))
+        .header("x-goog-api-key", "k")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    r.bytes().await.unwrap();
+    let seen = mock.seen.lock().unwrap()[0].clone();
+    assert_eq!(seen.0, "/v1beta/models/gemini-x:streamGenerateContent");
+    assert_eq!(seen.1["x-goog-api-key"], "k");
+    let sent: Value = serde_json::from_slice(&seen.2).unwrap();
+    assert!(sent["systemInstruction"]
+        .to_string()
+        .contains("<ao-guidelines>"));
+    assert_eq!(wait_for_requests(&st, 1).await.requests, 1);
+}

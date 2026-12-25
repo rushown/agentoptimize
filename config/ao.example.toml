@@ -4,6 +4,9 @@
 [server]
 bind = "127.0.0.1:8787"
 upstream = "https://api.anthropic.com"   # where un-routed traffic goes
+openai_upstream = "https://api.openai.com/v1"   # where /openai/v1/* goes; any OpenAI-compatible URL
+gemini_upstream = "https://generativelanguage.googleapis.com"   # where /gemini/* goes
+chatgpt_upstream = "https://chatgpt.com/backend-api/codex"   # used for Codex signed in with ChatGPT
 public_url = "http://127.0.0.1:8787"     # how the agent reaches this proxy
 blob_ttl_days = 7                        # how long omitted tool output stays retrievable
 blob_max_mb = 512
@@ -16,7 +19,12 @@ ccr_min_tokens = 2000
 ccr_head_lines = 60
 ccr_tail_lines = 40
 retrieve_hint = "cli"           # "cli": `ao show <id>`; "http": curl the proxy (use for Docker)
-tools = ["Bash", "Grep", "Glob", "WebFetch", "WebSearch"]   # Read/Edit/Write are never touched
+# Tools whose results may be trimmed (exact names; file-reading and editing tools do not belong here).
+# If you build your own agent, add the name of its shell tool.
+tools = ["Bash", "Grep", "Glob", "WebFetch", "WebSearch",
+         "bash", "grep", "glob", "webfetch",
+         "exec", "exec_command", "write_stdin", "shell", "shell_command",
+         "run_shell_command", "grep_search", "web_fetch", "google_web_search"]
 guidelines = true               # short output-discipline + anti-guessing rules
 inject_memory = true            # verified repo map + notes
 memory_budget_tokens = 1500

@@ -18,17 +18,9 @@ AO_PROJECTS=$HOME/code docker compose -f docker-compose.yml -f docker-compose.pr
 ```
 In a container, omitted output is fetched with `curl` against the proxy (`AO_RETRIEVE_HINT=http`, preset in the image) because the agent's `ao` binary cannot see the container's store. The image runs as a non-root user with a read-only root filesystem, all capabilities dropped, and publishes the port on loopback only. **Never publish it to a network**: the proxy forwards whatever credentials the client sends.
 
-## Use with Claude Code
+## Connect an agent
 
-```bash
-ao init                  # hooks: filter Bash output, refresh repo map at session start
-ao claude                # or: ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
-```
-`ao init` edits `~/.claude/settings.json` (backup: `settings.json.ao-backup`) and is idempotent; `ao init --uninstall` removes only its own entries. Restart Claude Code afterwards.
-
-**Permissions.** Claude Code checks permission rules against the command a hook *returns*, so `ao` mirrors your rules itself: a command matching any `deny`/`ask` rule is never rewritten; one fully covered by `allow` rules is rewritten and allowed; anything else is rewritten and goes through the normal prompt (which will show `ao run -c '…'`).
-
-**Disable temporarily:** `AO_DISABLE=1 claude` (hook), or send header `x-ao-bypass: 1` (proxy).
+See [integrations.md](integrations.md), or run `ao guide`. To send one request through the proxy unmodified, add the header `x-ao-bypass: 1`.
 
 ## Add another provider (e.g. DeepSeek)
 
@@ -96,15 +88,14 @@ Usage history is kept for `ledger_ttl_days` (default 365, `0` = forever).
 
 | Symptom | Check |
 |---|---|
-| `ao doctor` says hooks missing | run `ao init`, restart Claude Code |
-| Prompts on every command | your allow rules don't cover that command; see Permissions above |
+| Command output is not shortened | the hook is in the agent's settings and the agent was restarted; `ao filter list` shows which commands have a filter |
 | 502 `env var … is not set` | export the provider key where the *proxy* runs (compose: `.env` file) |
 | Cache hit ratio low | something else rewrites the prefix; try `x-ao-bypass: 1` to compare |
 | Need the omitted output | `ao show <id> [--lines A-B]` / `curl -s '127.0.0.1:8787/ao/blob/<id>?lines=A-B'` (kept 7 days after last use, 512 MiB cap) |
 | 403 `unexpected Host or Origin header` | the agent reaches the proxy by a host name other than `localhost`: set `server.public_url` to that URL |
 | A server started inside a filtered command dies on its next write | `ao run` stops reading once the command itself exits; redirect the server's output to a file |
 | Memory block empty in Docker | project not mounted at its host path (see Docker) |
-| Proxy log | `~/.local/share/ao/proxy.log` (when started by `ao claude`); `RUST_LOG=debug` |
+| Proxy log | `~/.local/share/ao/proxy.log` (when started by `ao with`); `RUST_LOG=debug` |
 
 ## Uninstall
-`ao init --uninstall`, stop the proxy, delete `~/.local/share/ao` and `~/.config/ao`.
+Stop the proxy, delete `~/.local/share/ao`, `~/.config/ao` and `/tmp/ao-<your user id>`. Remove anything you added to your agents.
