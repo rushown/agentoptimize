@@ -1,5 +1,6 @@
 use crate::transform::{self, Ctx, Transformed};
 use crate::usage::UsageTap;
+use crate::{gemini, openai};
 use anyhow::{Context, Result};
 use ao_core::{blobs, ledger, pricing, Config, Db};
 use axum::body::Body;
@@ -83,7 +84,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .with_state(st)
 }
 
-/// Lets `ao claude` tell this proxy from any other server on the port before it
+/// Lets the launcher tell this proxy from any other server on the port before it
 /// sends credentials there.
 pub const VERSION_HEADER: &str = "x-ao-version";
 
@@ -379,6 +380,75 @@ struct Target {
     provider: String,
 }
 
+/// Path prefix under which the OpenAI formats are served: `<proxy>/openai/v1` is
+/// the base URL to give an agent.
+pub const OPENAI_PREFIX: &str = "/openai/v1";
+
+/// The same for the Gemini format: `<proxy>/gemini`.
+pub const GEMINI_PREFIX: &str = "/gemini";
+
+/// Which API a request path belongs to, with the rest of the path.
+#[derive(Clone, Copy)]
+enum Api<'a> {
+    Anthropic,
+    OpenAi(&'a str),
+    Gemini(&'a str),
+}
+
+impl<'a> Api<'a> {
+    fn of(path_q: &'a str) -> Self {
+        let under = |prefix: &str| {
+            path_q
+                .strip_prefix(prefix)
+                .filter(|r| r.is_empty() || r.starts_with(['/', '?']))
+        };
+        match (under(OPENAI_PREFIX), under(GEMINI_PREFIX)) {
+            (Some(rest), _) => Self::OpenAi(rest),
+            (_, Some(rest)) => Self::Gemini(rest),
+            _ => Self::Anthropic,
+        }
+    }
+
+    /// Is this a request that generates a reply (the only kind we rewrite)?
+    fn generates(self, path: &str) -> bool {
+        match self {
+            Self::Anthropic => path.ends_with("/v1/messages"),
+            Self::OpenAi(rest) => matches!(
+                rest.split('?').next(),
+                Some("/responses" | "/chat/completions")
+            ),
+            Self::Gemini(rest) => gemini::model_of(rest).is_some(),
+        }
+    }
+}
+
+/// A ChatGPT sign-in only works on ChatGPT's own backend, and its token must not
+/// be sent to whichever `openai_upstream` is configured.
+fn openai_target(cfg: &Config, headers: &HeaderMap, rest: &str) -> Target {
+    let base = if headers.contains_key("chatgpt-account-id") {
+        &cfg.server.chatgpt_upstream
+    } else {
+        &cfg.server.openai_upstream
+    };
+    Target {
+        url: format!("{}{rest}", base.trim_end_matches('/')),
+        auth: None,
+        provider: "openai".into(),
+    }
+}
+
+/// Codex compresses request bodies when signed in with ChatGPT.
+fn unzstd(body: &[u8], max: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    ruzstd::decoding::StreamingDecoder::new(body)
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .take(max as u64 + 1)
+        .read_to_end(&mut out)?;
+    anyhow::ensure!(out.len() <= max, "decompressed body too large");
+    Ok(out)
+}
+
 fn resolve_target(cfg: &Config, t: Option<&Transformed>, path_q: &str) -> Result<Target, String> {
     if let Some(d) = t.and_then(|t| t.route.as_ref()) {
         if d.provider != "anthropic" {
@@ -448,9 +518,9 @@ impl Drop for Finalizer {
 }
 
 async fn proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     let max = st.cfg.server.max_body_mb * 1024 * 1024;
-    let bytes = match axum::body::to_bytes(body, max).await {
+    let mut bytes = match axum::body::to_bytes(body, max).await {
         Ok(b) => b,
         Err(_) => return error_response(StatusCode::PAYLOAD_TOO_LARGE, "request body too large"),
     };
@@ -459,14 +529,36 @@ async fn proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
         .path_and_query()
         .map(|p| p.as_str().to_string())
         .unwrap_or_else(|| "/".into());
-    let is_messages = parts.method == Method::POST && parts.uri.path().ends_with("/v1/messages");
+    let api = Api::of(&path_q);
+    if matches!(api, Api::OpenAi(_)) && parts.headers.contains_key(header::UPGRADE) {
+        // Codex tries a WebSocket first and falls back to HTTP on this status.
+        return error_response(StatusCode::UPGRADE_REQUIRED, "WebSocket is not supported");
+    }
+    let is_messages = parts.method == Method::POST && api.generates(parts.uri.path());
     let bypass = parts.headers.contains_key("x-ao-bypass");
+
+    if is_messages
+        && !bypass
+        && parts
+            .headers
+            .get(header::CONTENT_ENCODING)
+            .is_some_and(|v| v == "zstd")
+    {
+        match unzstd(&bytes, max) {
+            Ok(plain) => {
+                bytes = plain.into();
+                parts.headers.remove(header::CONTENT_ENCODING);
+            }
+            Err(e) => tracing::warn!("body not decompressed (forwarding unmodified): {e:#}"),
+        }
+    }
 
     let mut out_body = bytes.clone();
     let mut transformed: Option<Transformed> = None;
     if is_messages && !bypass {
         let s2 = st.clone();
         let input = bytes.clone();
+        let path_q = path_q.clone();
         let res = tokio::task::spawn_blocking(move || {
             let mem = |root: &Path, conv: &str| s2.memory_block(root, conv);
             let ctx = Ctx {
@@ -474,7 +566,13 @@ async fn proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
                 db: &s2.db,
                 memory: &mem,
             };
-            transform::run(&ctx, &input)
+            match Api::of(&path_q) {
+                Api::Anthropic => transform::run(&ctx, &input),
+                Api::OpenAi(_) => openai::run(&ctx, &input),
+                Api::Gemini(rest) => {
+                    gemini::run(&ctx, &input, gemini::model_of(rest).unwrap_or(""))
+                }
+            }
         })
         .await;
         match res {
@@ -497,9 +595,20 @@ async fn proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
         let _ = std::fs::write(dir.join(format!("req{n}.out.json")), &out_body);
     }
 
-    let target = match resolve_target(&st.cfg, transformed.as_ref(), &path_q) {
-        Ok(t) => t,
-        Err(m) => return error_response(StatusCode::BAD_GATEWAY, &m),
+    let target = match api {
+        Api::OpenAi(rest) => openai_target(&st.cfg, &parts.headers, rest),
+        Api::Gemini(rest) => Target {
+            url: format!(
+                "{}{rest}",
+                st.cfg.server.gemini_upstream.trim_end_matches('/')
+            ),
+            auth: None,
+            provider: "gemini".into(),
+        },
+        Api::Anthropic => match resolve_target(&st.cfg, transformed.as_ref(), &path_q) {
+            Ok(t) => t,
+            Err(m) => return error_response(StatusCode::BAD_GATEWAY, &m),
+        },
     };
 
     let mut headers = HeaderMap::new();

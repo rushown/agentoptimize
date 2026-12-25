@@ -22,6 +22,12 @@ pub struct ServerCfg {
     pub bind: String,
     /// Default upstream: the real Anthropic API.
     pub upstream: String,
+    /// Where `/gemini/*` goes.
+    pub gemini_upstream: String,
+    /// Where `/openai/v1/*` goes. Any OpenAI-compatible base URL works.
+    pub openai_upstream: String,
+    /// Used instead when Codex is signed in with a ChatGPT account.
+    pub chatgpt_upstream: String,
     /// URL the *agent* uses to reach this proxy (used in retrieval hints).
     pub public_url: String,
     /// Days to keep stored originals of compressed tool output.
@@ -38,6 +44,9 @@ impl Default for ServerCfg {
         Self {
             bind: "127.0.0.1:8787".into(),
             upstream: "https://api.anthropic.com".into(),
+            gemini_upstream: "https://generativelanguage.googleapis.com".into(),
+            openai_upstream: "https://api.openai.com/v1".into(),
+            chatgpt_upstream: "https://chatgpt.com/backend-api/codex".into(),
             public_url: "http://127.0.0.1:8787".into(),
             blob_ttl_days: 7,
             blob_max_mb: 512,
@@ -81,10 +90,29 @@ impl Default for TransformCfg {
             ccr_head_lines: 60,
             ccr_tail_lines: 40,
             retrieve_hint: "cli".into(),
-            tools: ["Bash", "Grep", "Glob", "WebFetch", "WebSearch"]
-                .iter()
-                .map(|s| s.to_string())
-                .collect(),
+            tools: [
+                "Bash",
+                "Grep",
+                "Glob",
+                "WebFetch",
+                "WebSearch",
+                "bash",
+                "grep",
+                "glob",
+                "webfetch",
+                "exec",
+                "exec_command",
+                "write_stdin",
+                "shell",
+                "shell_command",
+                "run_shell_command",
+                "grep_search",
+                "web_fetch",
+                "google_web_search",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
             guidelines: true,
             inject_memory: true,
             memory_budget_tokens: 1500,
@@ -170,6 +198,12 @@ impl Config {
         }
         if let Ok(u) = std::env::var("AO_UPSTREAM") {
             cfg.server.upstream = u;
+        }
+        if let Ok(u) = std::env::var("AO_GEMINI_UPSTREAM") {
+            cfg.server.gemini_upstream = u;
+        }
+        if let Ok(u) = std::env::var("AO_OPENAI_UPSTREAM") {
+            cfg.server.openai_upstream = u;
         }
         if let Ok(u) = std::env::var("AO_PUBLIC_URL") {
             cfg.server.public_url = u;

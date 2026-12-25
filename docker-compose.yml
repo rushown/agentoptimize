@@ -1,5 +1,5 @@
 # Run the proxy in a container:   docker compose up -d --build
-# Then point Claude Code at it:   ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
+# Then point your agent at it: see docs/integrations.md for the base URLs.
 #
 # Optional repo-aware memory (repo map, verified notes): also mount your code
 # READ-ONLY at the same absolute path it has on the host:

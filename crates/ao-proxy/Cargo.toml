@@ -16,6 +16,7 @@ tokio.workspace = true
 axum.workspace = true
 reqwest.workspace = true
 futures-util.workspace = true
+ruzstd.workspace = true
 bytes.workspace = true
 http.workspace = true
 tracing.workspace = true

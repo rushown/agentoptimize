@@ -17,11 +17,19 @@ fn k(n: u64) -> String {
 }
 
 pub fn run(json: bool, days: Option<u32>) -> Result<()> {
-    let db = ao_core::db::open()?;
+    let db = ao_core::db::open_for_reading()?;
     let since = days
         .map(|d| ao_core::now_secs() - i64::from(d) * 86_400)
         .unwrap_or(0);
-    let s = ao_core::ledger::summary(&db, since)?;
+    let mut s = ao_core::ledger::summary(&db, since)?;
+    // Commands that ran inside an agent's sandbox are recorded separately.
+    if let Ok(t) =
+        ao_core::db::open_spill_for_reading().and_then(|db| ao_core::ledger::summary(&db, since))
+    {
+        s.commands += t.commands;
+        s.command_raw_tokens_est += t.command_raw_tokens_est;
+        s.command_out_tokens_est += t.command_out_tokens_est;
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&s)?);
         return Ok(());

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -69,6 +69,49 @@ pub fn open() -> Result<Db> {
     crate::paths::ensure_private_dir(&dir)
         .with_context(|| format!("creating data dir {}", dir.display()))?;
     open_at(&crate::paths::db_path())
+}
+
+/// [`open_spill`], or read-only access to it where even the temp directory is
+/// not writable.
+pub fn open_spill_for_reading() -> Result<Db> {
+    open_spill().or_else(|_| open_read_only(&crate::paths::spill_dir()?.join("ao.db")))
+}
+
+/// Like [`open`], but falls back to read-only access when the data directory is
+/// not writable, as inside an agent's sandbox.
+pub fn open_for_reading() -> Result<Db> {
+    open().or_else(|e| open_read_only(&crate::paths::db_path()).map_err(|_| e))
+}
+
+fn open_read_only(path: &Path) -> Result<Db> {
+    let name = path
+        .to_string_lossy()
+        .replace('%', "%25")
+        .replace('?', "%3f")
+        .replace('#', "%23");
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+    // A WAL database needs its -shm file, which cannot be created here. If no
+    // other process has it open, `immutable` reads the file without one.
+    let mut last = None;
+    for query in ["mode=ro", "immutable=1"] {
+        let conn = Connection::open_with_flags(format!("file:{name}?{query}"), flags)?;
+        conn.busy_timeout(BUSY)?;
+        match conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)) {
+            Ok(v) => {
+                anyhow::ensure!(v == LATEST, "database schema v{v}, expected v{LATEST}");
+                return Ok(Arc::new(Mutex::new(conn)));
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.map_or_else(|| anyhow::anyhow!("unreadable"), Into::into))
+}
+
+/// Store for output captured while the data directory is read-only. Only stored
+/// originals and command statistics belong here: a sandboxed command can write
+/// to it, so nothing in it may reach the prompt as project memory.
+pub fn open_spill() -> Result<Db> {
+    open_at(&crate::paths::spill_dir()?.join("ao.db"))
 }
 
 pub fn open_at(path: &Path) -> Result<Db> {
@@ -164,5 +207,18 @@ mod tests {
         lock(&db).execute_batch("PRAGMA user_version=99;").unwrap();
         drop(db);
         assert!(open_at(&path).is_err());
+    }
+
+    #[test]
+    fn read_only_open_sees_data_and_cannot_write() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("a?b#c%.db");
+        let id = {
+            let db = open_at(&path).unwrap();
+            crate::blobs::put(&db, "t", "hello").unwrap()
+        };
+        let ro = open_read_only(&path).unwrap();
+        assert_eq!(crate::blobs::get(&ro, &id).unwrap().unwrap(), "hello");
+        assert!(crate::blobs::put(&ro, "t", "other").is_err());
     }
 }

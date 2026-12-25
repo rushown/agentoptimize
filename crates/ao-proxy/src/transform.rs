@@ -239,7 +239,7 @@ fn retrieve_hint(cfg: &Config, id: &str, range: Option<(usize, usize)>) -> Strin
     }
 }
 
-fn shrink_text(ctx: &Ctx, original: &str, allow_cut: bool) -> Option<String> {
+pub(crate) fn shrink_text(ctx: &Ctx, original: &str, allow_cut: bool) -> Option<String> {
     if original.contains("[ao:") {
         return None; // already processed (e.g. by `ao run` or an upstream proxy)
     }
@@ -320,8 +320,12 @@ fn find_project(v: &Value) -> Option<PathBuf> {
 fn project_from_text(text: &str) -> Option<PathBuf> {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"Primary working directory:\s*([^\n]+)").unwrap());
-    let p = re.captures(text)?.get(1)?.as_str().trim().to_string();
-    let path = PathBuf::from(p);
+    project_dir(re.captures(text)?.get(1)?.as_str())
+}
+
+/// Project root of a working directory the client reported, if it exists here.
+pub(crate) fn project_dir(reported: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(reported.trim());
     path.is_absolute()
         .then(|| ao_core::paths::project_root(&path))
         .filter(|p| p.exists())
@@ -339,7 +343,7 @@ fn system_text(v: &Value) -> String {
     }
 }
 
-fn guidelines(cfg: &Config, has_memory: bool) -> String {
+pub(crate) fn guidelines(cfg: &Config, has_memory: bool) -> String {
     let impact = if cfg.transform.retrieve_hint == "http" {
         format!(
             "curl -s '{}/ao/impact?project=<root>&file=<path>'",
