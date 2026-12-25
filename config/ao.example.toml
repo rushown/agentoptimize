@@ -4,7 +4,7 @@
 [server]
 bind = "127.0.0.1:8787"
 # allow_other_users = true   # Linux: also serve other local users
-upstream = "https://api.anthropic.com"   # where un-routed traffic goes
+upstream = "https://api.anthropic.com"   # where Anthropic requests go
 openai_upstream = "https://api.openai.com/v1"   # where /openai/v1/* goes; any OpenAI-compatible URL
 gemini_upstream = "https://generativelanguage.googleapis.com"   # where /gemini/* goes
 chatgpt_upstream = "https://chatgpt.com/backend-api/codex"   # used for Codex signed in with ChatGPT
@@ -26,8 +26,8 @@ tools = ["Bash", "Grep", "Glob", "WebFetch", "WebSearch",
          "bash", "grep", "glob", "webfetch",
          "exec", "exec_command", "write_stdin", "shell", "shell_command",
          "run_shell_command", "grep_search", "web_fetch", "google_web_search"]
-guidelines = true               # short output-discipline + anti-guessing rules
-inject_memory = true            # verified repo map + notes
+guidelines = false              # short output-discipline + anti-guessing rules
+inject_memory = false           # verified repo map + notes; both cost more than they saved in our runs
 memory_budget_tokens = 1500
 cache_breakpoints = true        # only added when the client set none
 
@@ -42,22 +42,3 @@ max_file_kb = 512
 # output = 0.0
 # cache_read = 0.0
 # cache_write = 0.0
-
-# --- Extra providers. Must speak the Anthropic Messages API
-# (DeepSeek, among others, documents such an endpoint). Keys come from the environment.
-# [providers.deepseek]
-# base_url = "https://api.deepseek.com/anthropic"
-# api_key_env = "DEEPSEEK_API_KEY"
-# auth = "bearer"               # or "x-api-key"
-
-# --- Routing: first matching rule wins. NOTHING is routed unless you add rules.
-# Routed requests carry your prompt to that provider. Check its data terms first.
-# Conversations containing extended-thinking blocks are never rerouted.
-# [[routes]]
-# name = "background-haiku-calls"
-# provider = "deepseek"
-# model = "deepseek-v4-flash"
-# [routes.when]
-# model = "claude-haiku*"
-# has_tools = false
-# max_input_tokens = 8000

@@ -53,12 +53,6 @@ pub fn run() -> Result<i32> {
             "not running — `ao with <agent>` or `ao proxy` starts it"
         }
     );
-    for (name, p) in &cfg.providers {
-        check(
-            std::env::var(&p.api_key_env).is_ok(),
-            format!("provider '{name}': ${} set", p.api_key_env),
-        );
-    }
     if cfg.pricing.is_empty() {
         println!("[info] no [pricing] configured: `ao gain` will show tokens but not dollars");
     }

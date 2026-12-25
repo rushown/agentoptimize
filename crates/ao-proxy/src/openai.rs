@@ -59,7 +59,6 @@ pub fn run(ctx: &Ctx, raw: &[u8]) -> Result<Transformed> {
         project,
         model_in: model.clone(),
         model_out: model,
-        route: None,
         saved_est,
         saved_new,
         added_est,
@@ -301,7 +300,7 @@ mod tests {
     }
 
     fn go(v: &Value) -> (Transformed, Value) {
-        let cfg = Config::default();
+        let cfg = Config::with_injection();
         let db: Db = ao_core::db::open_at(Path::new(":memory:")).unwrap();
         let memory = |_: &Path, _: &str| Some("<ao-memory>\nm\n</ao-memory>".to_string());
         let ctx = Ctx {

@@ -59,7 +59,6 @@ pub fn run(json: bool, days: Option<u32>) -> Result<()> {
         k(s.cache_write_tokens),
         s.cache_hit_ratio * 100.0
     );
-    println!("  routed elsewhere    {}", s.routed_requests);
     println!("\nProxy edits (estimates, ~4 bytes/token)");
     println!(
         "  tool output trimmed {} tokens (each block counted once)",
@@ -83,9 +82,6 @@ pub fn run(json: bool, days: Option<u32>) -> Result<()> {
                     "  net of proxy edits  {sign}${:.4}  (estimate: trimming minus injected text, cache-aware)",
                     e.abs()
                 );
-            }
-            if let Some(r) = s.routing_saved_usd {
-                println!("  saved by routing    ${r:.4}  (vs. the originally requested model)");
             }
         }
         None => println!(

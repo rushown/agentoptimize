@@ -9,8 +9,6 @@ pub struct Config {
     pub server: ServerCfg,
     pub transform: TransformCfg,
     pub memory: MemoryCfg,
-    pub providers: BTreeMap<String, ProviderCfg>,
-    pub routes: Vec<RouteCfg>,
     /// USD per million tokens, keyed by a lowercase substring of the model id.
     /// No prices are built in: fill in the figures from your provider's page.
     pub pricing: BTreeMap<String, Price>,
@@ -75,7 +73,8 @@ pub struct TransformCfg {
     /// Tools whose results may be compressed. `mcp__*` tools are always eligible.
     /// File-reading/writing tools are deliberately absent: edits need exact bytes.
     pub tools: Vec<String>,
-    /// Inject the short efficiency/grounding guideline block.
+    /// Inject the short efficiency/grounding guideline block. Off by default: in
+    /// the measured runs the added text cost more than it saved (same for memory).
     pub guidelines: bool,
     /// Inject the verified repo map and notes.
     pub inject_memory: bool,
@@ -116,8 +115,8 @@ impl Default for TransformCfg {
             .iter()
             .map(|s| s.to_string())
             .collect(),
-            guidelines: true,
-            inject_memory: true,
+            guidelines: false,
+            inject_memory: false,
             memory_budget_tokens: 1500,
             cache_breakpoints: true,
         }
@@ -140,46 +139,6 @@ impl Default for MemoryCfg {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProviderCfg {
-    /// Base URL of an Anthropic-compatible API (no trailing `/v1/messages`).
-    pub base_url: String,
-    /// Environment variable holding this provider's API key.
-    pub api_key_env: String,
-    /// "bearer" (`Authorization: Bearer`) or "x-api-key".
-    #[serde(default = "default_auth")]
-    pub auth: String,
-}
-
-fn default_auth() -> String {
-    "bearer".into()
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RouteCfg {
-    pub name: String,
-    #[serde(default)]
-    pub when: RouteWhen,
-    pub provider: String,
-    /// Model id sent to the provider. Defaults to the requested model.
-    pub model: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-pub struct RouteWhen {
-    /// Glob (`*` wildcard) matched against the requested model id.
-    pub model: Option<String>,
-    /// Estimated input tokens must not exceed this.
-    pub max_input_tokens: Option<u64>,
-    /// `false`: only requests that define no tools.
-    pub has_tools: Option<bool>,
-    /// Regex matched against the last user message text.
-    pub last_user_regex: Option<String>,
-}
-
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Price {
@@ -190,6 +149,14 @@ pub struct Price {
 }
 
 impl Config {
+    /// The defaults plus both optional `system` additions.
+    pub fn with_injection() -> Self {
+        let mut cfg = Self::default();
+        cfg.transform.guidelines = true;
+        cfg.transform.inject_memory = true;
+        cfg
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let mut cfg: Config = match std::fs::read_to_string(path) {
             Ok(s) => toml::from_str(&s).with_context(|| format!("parsing {}", path.display()))?,
@@ -223,40 +190,12 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
-        for r in &self.routes {
-            anyhow::ensure!(
-                r.provider == "anthropic" || self.providers.contains_key(&r.provider),
-                "route '{}' references unknown provider '{}'",
-                r.name,
-                r.provider
-            );
-            if let Some(re) = &r.when.last_user_regex {
-                regex_check(re).with_context(|| format!("route '{}' last_user_regex", r.name))?;
-            }
-        }
-        for (name, p) in &self.providers {
-            anyhow::ensure!(
-                matches!(p.auth.as_str(), "bearer" | "x-api-key"),
-                "provider '{name}': auth must be 'bearer' or 'x-api-key'"
-            );
-            anyhow::ensure!(
-                p.base_url.starts_with("http"),
-                "provider '{name}': base_url must be http(s)"
-            );
-        }
         anyhow::ensure!(
             matches!(self.transform.retrieve_hint.as_str(), "cli" | "http"),
             "transform.retrieve_hint must be 'cli' or 'http'"
         );
         Ok(())
     }
-}
-
-fn regex_check(_re: &str) -> Result<()> {
-    // Compiled by the proxy router; kept dependency-free here. A cheap sanity
-    // check: reject absurdly long patterns.
-    anyhow::ensure!(_re.len() < 2000, "pattern too long");
-    Ok(())
 }
 
 #[cfg(test)]
@@ -271,11 +210,5 @@ mod tests {
     #[test]
     fn unknown_keys_are_rejected() {
         assert!(toml::from_str::<Config>("[server]\nbogus = 1").is_err());
-    }
-
-    #[test]
-    fn route_needs_known_provider() {
-        let cfg: Config = toml::from_str("[[routes]]\nname='x'\nprovider='nope'\n").unwrap();
-        assert!(cfg.validate().is_err());
     }
 }

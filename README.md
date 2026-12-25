@@ -1,6 +1,6 @@
 # ao: cost optimizer for AI coding agents
 
-`ao` reduces the tokens a coding agent sends and pays for, and gives it checked facts about your repository. It is one Rust binary with three parts: an output filter, a local API proxy and a project memory.
+`ao` reduces the tokens a coding agent sends and pays for, by shortening noisy command output before the model reads it. It is one Rust binary: an output filter and a local API proxy that also records usage. In one small test (3 tasks, 2 runs each) Claude Code cost 26% less with it and passed the same tasks; see [docs/guide.md](docs/guide.md#does-it-save-money) for the limits of that figure.
 
 It works with any agent that uses the Anthropic, OpenAI or Gemini API format, including your own, and installs itself into none of them. An agent can [connect itself](docs/integrations.md).
 
@@ -46,13 +46,9 @@ Prefer a container? See [Docker](docs/guide.md#install).
 |---|---|
 | Long build, test and git output is re-sent on every turn | Filters it before the agent sees it, and trims oversized tool results in API requests. The original stays available through `ao show <id>`. |
 | Changing earlier text loses the prompt cache | Rewrites are repeatable and injected text is fixed for the whole conversation, so the cached prefix stays valid. |
-| The agent guesses names and paths | Injects a short map of real files and symbols, plus notes that are marked `UNVERIFIED` when their source file has changed. |
+| The agent guesses names and paths | Optional (off by default): injects a short map of real files and symbols, plus notes that are marked `UNVERIFIED` when their source file has changed. |
 | The agent greps around to find what depends on a file | `ao memory impact <file>` answers in one short call. |
-| Replies are wordy | Injects a short block of output rules. |
-| Simple work goes to an expensive model | Optional rules route requests to another Anthropic-compatible provider. Off until you add rules. |
 | You can't see where tokens go | `ao gain` shows usage reported by the provider. Savings are labelled as estimates. |
-
-In a small early test (two runs each, Claude Sonnet, about 20k tokens of noisy test output), the hook and proxy together cost about 30% less than plain Claude Code. On a tiny task there was no saving. Both predate the current version.
 
 ## How it works
 
@@ -61,11 +57,9 @@ agent ── command output ──► ao hook / ao pipe / ao run ──► short
      │                              └─ original kept for `ao show <id>`
      │
      └─ API request ──► ao proxy ──► trim large tool results
-                                     add output rules and project memory
-                                     apply routing rules
                                         │
                                         ▼
-                     Anthropic, OpenAI, Gemini or a provider you chose
+                     Anthropic, OpenAI or Gemini
                                         │
                         reply streamed back unchanged, usage recorded
 ```
@@ -116,8 +110,7 @@ To turn the hook off for one session, start the agent with `AO_DISABLE=1`. To sk
 ## Limits
 
 - The proxy has no password. On Linux it refuses local connections from other users of the machine (`server.allow_other_users = true` turns that off); on macOS they can reach it. Never expose it to a network.
-- Routing rules and cache breakpoints apply to Anthropic-format requests only.
-- Routing sends your prompts to the provider you pick. Check its data terms first.
+- Cache breakpoints apply to Anthropic-format requests only.
 - The hook skips failed commands, pipes, redirects, `cd`, background and multi-line commands.
 - A server left running by a filtered command may die on its next write unless its output goes to a file.
 - The symbol map and dependency graph use patterns, not a real parser, so they can miss things. Go imports are not graphed.
@@ -128,7 +121,7 @@ To turn the hook off for one session, start the agent with `AO_DISABLE=1`. To sk
 | I want to… | Read |
 |---|---|
 | Connect an agent | [docs/integrations.md](docs/integrations.md) |
-| Set up Docker, add a provider or write a filter | [docs/guide.md](docs/guide.md) |
+| Set up Docker, write a filter | [docs/guide.md](docs/guide.md) |
 | Fix a problem | [Troubleshooting](docs/guide.md#troubleshooting) |
 | See every setting | [config/ao.example.toml](config/ao.example.toml) |
 | Understand the design and its rules | [docs/architecture.md](docs/architecture.md) |
@@ -146,7 +139,7 @@ Run these before pushing: CI does not run automatically. It can be started by ha
 | Path | Contents |
 |---|---|
 | `crates/ao-cli` | The `ao` binary: hook, launcher, reports |
-| `crates/ao-proxy` | Request rewriting (Anthropic, OpenAI and Gemini formats), routing, streaming |
+| `crates/ao-proxy` | Request rewriting (Anthropic, OpenAI and Gemini formats), streaming |
 | `crates/ao-filters` | Output filters, `ao run` and `ao pipe` |
 | `crates/ao-memory` | File and symbol index, notes, dependency graph |
 | `crates/ao-core` | Config, SQLite storage, usage records, pricing |

@@ -5,7 +5,7 @@ crates/
   ao-core     config (strict TOML), SQLite (WAL, 0600), blobs, ledger, pricing, token estimate
   ao-filters  text normalisation, TOML filter engine + built-ins, process pipeline, `ao run`
   ao-memory   repo index (ignore + per-language regexes), sourced facts, tree fingerprint, renderer
-  ao-proxy    axum/tokio proxy: transform (Anthropic), openai, gemini, route, usage tap, admin endpoints
+  ao-proxy    axum/tokio proxy: transform (Anthropic), openai, gemini, usage tap, admin endpoints
   ao-cli      `ao` binary: run/pipe, hook, launcher, guide, gain, doctor
 ```
 Dependencies point one way: `cli → proxy → {filters, memory} → core`. The hook path (`ao hook`, `ao run`) never starts an async runtime.
@@ -30,21 +30,20 @@ Other paths pass through unchanged. There are no installers and no per-agent com
 1. Buffer body (≤128 MiB), parse JSON. **On any error forward the original bytes.**
 2. Map `tool_use_id → tool name`. Only results of allow-listed tools (`Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `mcp__*`) are eligible; `Read/Edit/Write` are excluded, and so are calls that fetch an omitted original (`ao show <id>`, `/ao/blob/<id>`).
 3. For each eligible result: strip ANSI/OSC, collapse `\r` progress redraws, collapse ≥3 identical lines. If still ≥ `ccr_min_tokens`, store the normalised original in the blob store (id = SHA-256 prefix) and replace it with head + tail + a retrieval marker. Error results are normalised, never cut.
-4. If the request defines tools, append `<ao-guidelines>` and `<ao-memory>` blocks to `system` (skipped if already present). The client's cache breakpoints are left where they are. The project comes from the working directory in `system` or in the messages before the first assistant turn.
+4. If enabled (off by default) and the request defines tools, append `<ao-guidelines>` and `<ao-memory>` blocks to `system` (skipped if already present). The client's cache breakpoints are left where they are. The project comes from the working directory in `system` or in the messages before the first assistant turn.
 5. If the client set no `cache_control`, add breakpoints on tools, system and the last message.
-6. Evaluate routing rules; rewrite `model` and choose the provider. Client credentials are dropped for non-Anthropic providers.
-7. Stream the response back **byte-for-byte** while a tap parses SSE `message_start`/`message_delta` (or the JSON `usage`) and writes the ledger row when the stream ends.
+6. Stream the response back **byte-for-byte** while a tap parses SSE `message_start`/`message_delta` (or the JSON `usage`) and writes the ledger row when the stream ends.
 
 ### OpenAI and Gemini formats
 
-Steps 1, 3 and 7 are the same. Differences:
+Steps 1, 3 and 6 are the same. Differences:
 
 - Trimmed: `function_call_output` / `custom_tool_call_output` items and `role: "tool"` messages, and Gemini `functionResponse` outputs, for tools in `transform.tools`.
 - These agents read files through the shell, so a call that prints a file (`cat`, `sed`, `head`, …) is exempt like `Read`. There is no error flag; an exit code stated at the top or end of the output is used instead.
 - The injected text is a `developer` item before the first user item (Responses), or is appended to the system message (Chat) or `systemInstruction` (Gemini). Nothing is injected with `previous_response_id` or `conversation`, where it would accumulate, or with Gemini's `cachedContent`, which already fixes the system text.
 - WebSocket upgrades get 426, on which Codex falls back to HTTP. zstd bodies are decompressed.
 - A request with a `chatgpt-account-id` header only ever goes to `chatgpt_upstream`.
-- Steps 5 and 6 (cache breakpoints, routing) do not apply.
+- Step 5 (cache breakpoints) does not apply.
 
 ## Invariants
 
@@ -97,4 +96,4 @@ Note: `ao memory graph` is derived from `use`/`mod`/`import` statements, so a ca
 
 ## Roadmap (not implemented)
 
-Escalation (retry on a stronger model when a cheaper one fails verification), routing for OpenAI-format requests, semantic search over notes, per-project config, LLMLingua-style pruning of old assistant turns.
+Escalation (retry on a stronger model when a cheaper one fails verification), model routing (removed in 0.2.0), semantic search over notes, per-project config, LLMLingua-style pruning of old assistant turns.

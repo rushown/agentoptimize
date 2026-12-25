@@ -7,7 +7,7 @@ use ao_core::{blobs, ledger, pricing, Config, Db};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::extract::{Path as AxPath, Query, Request, State};
-use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -34,7 +34,6 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(cfg: Config, db: Db) -> Result<Arc<Self>> {
-        crate::route::validate(&cfg)?;
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(600))
@@ -388,8 +387,6 @@ fn error_response(status: StatusCode, msg: &str) -> Response {
 
 struct Target {
     url: String,
-    /// Credentials replacing the client's. `None` = forward the client's own.
-    auth: Option<(HeaderName, HeaderValue)>,
     provider: String,
 }
 
@@ -445,7 +442,6 @@ fn openai_target(cfg: &Config, headers: &HeaderMap, rest: &str) -> Target {
     };
     Target {
         url: format!("{}{rest}", base.trim_end_matches('/')),
-        auth: None,
         provider: "openai".into(),
     }
 }
@@ -460,38 +456,6 @@ fn unzstd(body: &[u8], max: usize) -> Result<Vec<u8>> {
         .read_to_end(&mut out)?;
     anyhow::ensure!(out.len() <= max, "decompressed body too large");
     Ok(out)
-}
-
-fn resolve_target(cfg: &Config, t: Option<&Transformed>, path_q: &str) -> Result<Target, String> {
-    if let Some(d) = t.and_then(|t| t.route.as_ref()) {
-        if d.provider != "anthropic" {
-            let p = cfg.providers.get(&d.provider).ok_or("unknown provider")?;
-            let key = std::env::var(&p.api_key_env).map_err(|_| {
-                format!(
-                    "env var {} for provider '{}' is not set",
-                    p.api_key_env, d.provider
-                )
-            })?;
-            let (name, value) = if p.auth == "x-api-key" {
-                ("x-api-key".to_string(), key)
-            } else {
-                ("authorization".to_string(), format!("Bearer {key}"))
-            };
-            return Ok(Target {
-                url: format!("{}{}", p.base_url.trim_end_matches('/'), path_q),
-                auth: Some((
-                    HeaderName::from_bytes(name.as_bytes()).map_err(|e| e.to_string())?,
-                    HeaderValue::from_str(&value).map_err(|_| "api key has invalid characters")?,
-                )),
-                provider: d.provider.clone(),
-            });
-        }
-    }
-    Ok(Target {
-        url: format!("{}{}", cfg.server.upstream.trim_end_matches('/'), path_q),
-        auth: None,
-        provider: "anthropic".into(),
-    })
 }
 
 struct Finalizer {
@@ -519,11 +483,6 @@ impl Drop for Finalizer {
             rec.added_est,
         );
         rec.cost_usd = pricing::cost(&self.st.cfg, &rec.model_out, usage);
-        rec.baseline_usd = if rec.routed {
-            pricing::cost(&self.st.cfg, &rec.model_in, usage)
-        } else {
-            None
-        };
         if let Err(e) = ledger::record_request(&self.st.db, rec) {
             tracing::warn!("ledger write failed: {e:#}");
         }
@@ -615,12 +574,11 @@ async fn proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
                 "{}{rest}",
                 st.cfg.server.gemini_upstream.trim_end_matches('/')
             ),
-            auth: None,
             provider: "gemini".into(),
         },
-        Api::Anthropic => match resolve_target(&st.cfg, transformed.as_ref(), &path_q) {
-            Ok(t) => t,
-            Err(m) => return error_response(StatusCode::BAD_GATEWAY, &m),
+        Api::Anthropic => Target {
+            url: format!("{}{path_q}", st.cfg.server.upstream.trim_end_matches('/')),
+            provider: "anthropic".into(),
         },
     };
 
@@ -629,15 +587,8 @@ async fn proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
         if is_hop_by_hop(k) || k == header::ACCEPT_ENCODING || k.as_str() == "x-ao-bypass" {
             continue;
         }
-        if target.auth.is_some() && matches!(k.as_str(), "x-api-key" | "authorization" | "cookie") {
-            continue; // never leak the client's Anthropic credentials to another provider
-        }
         headers.append(k.clone(), v.clone());
     }
-    if let Some((k, v)) = &target.auth {
-        headers.insert(k.clone(), v.clone());
-    }
-
     let upstream = st
         .http
         .request(parts.method.clone(), &target.url)
@@ -682,7 +633,6 @@ async fn proxy(State(st): State<Arc<AppState>>, req: Request) -> Response {
                 saved_est: t.saved_est,
                 saved_new: t.saved_new,
                 added_est: t.added_est,
-                routed: t.route.is_some(),
                 stream: t.stream,
                 ..Default::default()
             },

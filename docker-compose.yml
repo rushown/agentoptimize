@@ -12,7 +12,6 @@ services:
       - "127.0.0.1:8787:8787"          # loopback only; never publish this to a network
     environment:
       AO_PUBLIC_URL: "http://127.0.0.1:8787"
-      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"   # only needed if you configure that provider
     volumes:
       - ao-data:/data
       - ./config:/config:ro

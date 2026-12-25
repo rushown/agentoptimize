@@ -95,7 +95,7 @@ async fn wait_for_requests(st: &Arc<AppState>, n: u64) -> ledger::Summary {
 #[tokio::test]
 async fn streams_unchanged_compresses_request_and_records_usage() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = up;
     cfg.pricing.insert(
         "sonnet".into(),
@@ -167,7 +167,7 @@ async fn streams_unchanged_compresses_request_and_records_usage() {
 #[tokio::test]
 async fn blob_endpoint_returns_the_omitted_original() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = up;
     let (px, _st) = spawn_proxy(cfg).await;
     let c = reqwest::Client::new();
@@ -232,7 +232,7 @@ async fn blob_endpoint_returns_the_omitted_original() {
 #[tokio::test]
 async fn memory_is_frozen_per_conversation_and_found_in_messages() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = up;
     let (px, st) = spawn_proxy(cfg).await;
     let dir = tempfile::tempdir().unwrap();
@@ -289,7 +289,7 @@ async fn redirects_are_returned_not_followed() {
         (StatusCode::TEMPORARY_REDIRECT, [("location", to)])
     }));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     let (px, _st) = spawn_proxy(cfg).await;
@@ -314,7 +314,7 @@ async fn redirects_are_returned_not_followed() {
 #[tokio::test]
 async fn browser_pages_are_refused_and_nothing_is_forwarded() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = up;
     let (px, _st) = spawn_proxy(cfg).await;
     let c = reqwest::Client::new();
@@ -336,7 +336,7 @@ async fn browser_pages_are_refused_and_nothing_is_forwarded() {
 #[tokio::test]
 async fn client_json_key_order_is_preserved() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = up;
     let (px, _st) = spawn_proxy(cfg).await;
     let raw = r#"{"model":"m","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"X","input":{"zeta":1,"alpha":2}}]}]}"#;
@@ -354,7 +354,7 @@ async fn client_json_key_order_is_preserved() {
 #[tokio::test]
 async fn bypass_header_and_other_paths_are_untouched() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = up;
     let (px, _st) = spawn_proxy(cfg).await;
     let c = reqwest::Client::new();
@@ -383,115 +383,8 @@ async fn bypass_header_and_other_paths_are_untouched() {
 }
 
 #[tokio::test]
-async fn routes_to_other_provider_without_leaking_client_credentials() {
-    let (anthropic, m_anthropic) = spawn_mock().await;
-    let (deepseek, m_deepseek) = spawn_mock().await;
-    std::env::set_var("AO_TEST_DS_KEY", "ds-secret");
-    let cfg: Config = toml::from_str(&format!(
-        r#"
-[server]
-upstream = "{anthropic}"
-[providers.deepseek]
-base_url = "{deepseek}/anthropic"
-api_key_env = "AO_TEST_DS_KEY"
-[pricing."haiku"]
-input = 1.0
-output = 5.0
-[pricing."flash"]
-input = 0.1
-output = 0.2
-[[routes]]
-name = "cheap-background"
-provider = "deepseek"
-model = "deepseek-v4-flash"
-[routes.when]
-model = "claude-haiku*"
-has_tools = false
-"#
-    ))
-    .unwrap();
-    cfg.validate().unwrap();
-    let (px, st) = spawn_proxy(cfg).await;
-    let c = reqwest::Client::new();
-    let body = json!({"model":"claude-haiku-5-5","max_tokens":10,"messages":[{"role":"user","content":"title this"}]});
-    let r = c
-        .post(format!("{px}/v1/messages"))
-        .header("x-api-key", "sk-client-SECRET")
-        .header("authorization", "Bearer client-oauth-SECRET")
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 200);
-
-    assert!(m_anthropic.seen.lock().unwrap().is_empty());
-    let seen = m_deepseek.seen.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].0, "/anthropic/v1/messages");
-    assert_eq!(seen[0].1["authorization"], "Bearer ds-secret");
-    assert!(!seen[0].1.contains_key("x-api-key"));
-    let dump = format!("{:?}", seen[0].1);
-    assert!(
-        !dump.contains("SECRET"),
-        "client credentials must not reach another provider"
-    );
-    let sent: Value = serde_json::from_slice(&seen[0].2).unwrap();
-    assert_eq!(sent["model"], "deepseek-v4-flash");
-
-    let s = wait_for_requests(&st, 1).await;
-    assert_eq!(s.routed_requests, 1);
-    assert!(s.routing_saved_usd.unwrap() > 0.0);
-
-    // A request that does not match stays on Anthropic with the client's key.
-    let sonnet = json!({"model":"claude-sonnet-5-5","max_tokens":10,"messages":[{"role":"user","content":"x"}]});
-    c.post(format!("{px}/v1/messages"))
-        .header("x-api-key", "sk-client")
-        .json(&sonnet)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        m_anthropic.seen.lock().unwrap()[0].1["x-api-key"],
-        "sk-client"
-    );
-}
-
-#[tokio::test]
-async fn missing_provider_key_is_a_clear_502_not_a_leak() {
-    let (anthropic, m) = spawn_mock().await;
-    let cfg: Config = toml::from_str(&format!(
-        r#"
-[server]
-upstream = "{anthropic}"
-[providers.p]
-base_url = "http://127.0.0.1:1"
-api_key_env = "AO_TEST_DEFINITELY_UNSET"
-[[routes]]
-name = "all"
-provider = "p"
-"#
-    ))
-    .unwrap();
-    let (px, _st) = spawn_proxy(cfg).await;
-    let r = reqwest::Client::new()
-        .post(format!("{px}/v1/messages"))
-        .header("x-api-key", "sk-client")
-        .json(&json!({"model":"m","messages":[{"role":"user","content":"x"}]}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
-    let v: Value = r.json().await.unwrap();
-    assert!(v["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("AO_TEST_DEFINITELY_UNSET"));
-    assert!(m.seen.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn unreachable_upstream_and_malformed_body_fail_gracefully() {
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = "http://127.0.0.1:1".into();
     let (px, _st) = spawn_proxy(cfg).await;
     let r = reqwest::Client::new()
@@ -507,7 +400,7 @@ async fn unreachable_upstream_and_malformed_body_fail_gracefully() {
 #[tokio::test]
 async fn malformed_body_is_forwarded_unmodified() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = up;
     let (px, _st) = spawn_proxy(cfg).await;
     reqwest::Client::new()
@@ -531,7 +424,7 @@ fn codex_request() -> Value {
 async fn openai_requests_are_rewritten_and_sent_to_the_right_upstream() {
     let (api, api_mock) = spawn_mock().await;
     let (chatgpt, chatgpt_mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.upstream = "http://127.0.0.1:1".into();
     cfg.server.openai_upstream = format!("{api}/v1");
     cfg.server.chatgpt_upstream = format!("{chatgpt}/codex/");
@@ -574,7 +467,7 @@ async fn openai_requests_are_rewritten_and_sent_to_the_right_upstream() {
 
 #[tokio::test]
 async fn openai_websocket_attempt_gets_426_so_the_client_uses_http() {
-    let (px, _st) = spawn_proxy(Config::default()).await;
+    let (px, _st) = spawn_proxy(Config::with_injection()).await;
     let r = reqwest::Client::new()
         .get(format!("{px}/openai/v1/responses"))
         .header("connection", "Upgrade")
@@ -588,7 +481,7 @@ async fn openai_websocket_attempt_gets_426_so_the_client_uses_http() {
 #[tokio::test]
 async fn gemini_requests_are_rewritten_and_keep_their_path_and_key() {
     let (up, mock) = spawn_mock().await;
-    let mut cfg = Config::default();
+    let mut cfg = Config::with_injection();
     cfg.server.gemini_upstream = up;
     let (px, st) = spawn_proxy(cfg).await;
     let body = json!({"tools":[{"functionDeclarations":[]}],
