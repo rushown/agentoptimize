@@ -84,6 +84,16 @@ Test it: `printf '…' | ao filter test "make release"`. Project-local filter fi
 
 Usage history is kept for `ledger_ttl_days` (default 365, `0` = forever).
 
+## Does it save money?
+
+`ao gain` estimates what it trimmed. It cannot see what would have happened without `ao`, including extra turns spent fetching trimmed text. To measure that with Claude Code:
+
+```bash
+scripts/compare.py path/to/repo tasks.json --runs 3
+```
+
+`tasks.json` is a list like `[{"prompt": "Fix the failing test", "check": "cargo test"}]`. Each task runs on a fresh copy of the repo, once through the proxy and once without it. It reports Claude Code's own cost figure, turns and pass rate. **These are real, billed sessions.** Use several tasks and runs: one pair is mostly noise.
+
 ## Troubleshooting
 
 | Symptom | Check |

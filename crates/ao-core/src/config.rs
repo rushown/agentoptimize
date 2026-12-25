@@ -37,6 +37,8 @@ pub struct ServerCfg {
     /// Days to keep usage history for `ao gain` (0 = forever).
     pub ledger_ttl_days: u32,
     pub max_body_mb: usize,
+    /// Accept loopback clients owned by other users (checked on Linux only).
+    pub allow_other_users: bool,
 }
 
 impl Default for ServerCfg {
@@ -52,6 +54,7 @@ impl Default for ServerCfg {
             blob_max_mb: 512,
             ledger_ttl_days: 365,
             max_body_mb: 128,
+            allow_other_users: false,
         }
     }
 }

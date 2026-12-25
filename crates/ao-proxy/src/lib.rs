@@ -4,6 +4,7 @@
 
 pub mod gemini;
 pub mod openai;
+pub mod peer;
 pub mod route;
 pub mod server;
 pub mod transform;

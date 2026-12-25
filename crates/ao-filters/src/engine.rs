@@ -146,7 +146,8 @@ impl Filter {
         }
         let mut body = lines.join("\n");
         let mult = if failed { 3 } else { 1 };
-        let mut omitted = false;
+        // A shortened line is lost text too, so the original must be kept.
+        let mut omitted = body.split('\n').any(|l| l.chars().count() > line_cap);
         if let (Some(h), Some(t)) = (self.raw.head_lines, self.raw.tail_lines) {
             let (o, n) = text::head_tail(&body, h * mult, t * mult, line_cap);
             body = o;
@@ -352,6 +353,27 @@ mod tests {
         let f = &FilterSet::parse(src).unwrap()[0];
         assert_eq!(f.apply("all good here", 0).0, "ok");
         assert_eq!(f.apply("all good here", 1).0, "all good here");
+    }
+
+    #[test]
+    fn shortened_lines_count_as_omitted() {
+        let set = FilterSet::builtin_only();
+        let diff = format!("+{}", "x".repeat(1000));
+        assert!(set.find("git diff").unwrap().apply(&diff, 0).1);
+        assert!(!set.find("git diff").unwrap().apply("+short", 0).1);
+    }
+
+    #[test]
+    fn curl_drops_progress_but_keeps_rows_of_numbers() {
+        let set = FilterSet::builtin_only();
+        let meter =
+            "100  1256  100  1256    0     0   5000      0 --:--:-- --:--:-- --:--:--  5000";
+        let data = "1 2 3 4 5";
+        let (s, _) = set
+            .find("curl x")
+            .unwrap()
+            .apply(&format!("{meter}\n{data}"), 0);
+        assert_eq!(s, data);
     }
 
     #[test]

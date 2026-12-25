@@ -34,7 +34,10 @@ pub fn process(
         }
         None => {
             let (o, n) = text::head_tail(&normalized, GENERIC_HEAD, GENERIC_TAIL, GENERIC_LINE_CAP);
-            (o, n > 0, None)
+            let long = normalized
+                .split('\n')
+                .any(|l| l.chars().count() > GENERIC_LINE_CAP);
+            (o, n > 0 || long, None)
         }
     };
     // Never make things worse, and never hide a failure behind a smaller blob.

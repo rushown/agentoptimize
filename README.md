@@ -115,7 +115,7 @@ To turn the hook off for one session, start the agent with `AO_DISABLE=1`. To sk
 
 ## Limits
 
-- The proxy has no login, so other users on the same machine can reach it. Never expose it to a network.
+- The proxy has no password. On Linux it refuses local connections from other users of the machine (`server.allow_other_users = true` turns that off); on macOS they can reach it. Never expose it to a network.
 - Routing rules and cache breakpoints apply to Anthropic-format requests only.
 - Routing sends your prompts to the provider you pick. Check its data terms first.
 - The hook skips failed commands, pipes, redirects, `cd`, background and multi-line commands.

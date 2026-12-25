@@ -1,9 +1,11 @@
+use crate::peer::Peer;
 use crate::transform::{self, Ctx, Transformed};
 use crate::usage::UsageTap;
 use crate::{gemini, openai};
 use anyhow::{Context, Result};
 use ao_core::{blobs, ledger, pricing, Config, Db};
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::extract::{Path as AxPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -128,6 +130,16 @@ async fn guard(
         let get = |n: HeaderName| req.headers().get(n).map(|v| v.to_str().unwrap_or(""));
         is_trusted(&st.cfg, get(header::HOST), get(header::ORIGIN))
     };
+    let other_user = req
+        .extensions()
+        .get::<ConnectInfo<Peer>>()
+        .is_some_and(|c| c.0.other_user);
+    if other_user && !st.cfg.server.allow_other_users {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "refused: the client belongs to another user of this machine (server.allow_other_users)",
+        );
+    }
     if !trusted {
         return error_response(
             StatusCode::FORBIDDEN,
@@ -167,7 +179,8 @@ pub async fn serve(cfg: Config, db: Db) -> Result<()> {
     {
         tracing::warn!("bound to a non-loopback address: anyone who can reach it can use your API credentials passthrough and read /ao/* endpoints");
     }
-    axum::serve(listener, router(st))
+    let app = router(st).into_make_service_with_connect_info::<Peer>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())

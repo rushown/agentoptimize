@@ -60,7 +60,7 @@ async fn spawn_proxy(cfg: Config) -> (String, Arc<AppState>) {
     let st = AppState::new(cfg, db).unwrap();
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
-    let app = router(st.clone());
+    let app = router(st.clone()).into_make_service_with_connect_info::<ao_proxy::peer::Peer>();
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     (format!("http://{addr}"), st)
 }
