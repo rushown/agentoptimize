@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/ao-core", "crates/ao-filters", "crates/ao-memory", "crates/ao-proxy", "crates/ao-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.89"
@@ -24,6 +24,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal
 axum = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 futures-util = "0.3"
+ruzstd = "0.9"
 bytes = "1"
 http = "1"
 clap = { version = "4", features = ["derive"] }

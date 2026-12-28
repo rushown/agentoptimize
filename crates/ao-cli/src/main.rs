@@ -1,9 +1,7 @@
 mod doctor;
 mod gain;
 mod hook;
-mod init;
 mod launch;
-mod perms;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -30,19 +28,23 @@ enum Cmd {
         #[arg(short = 'c', long)]
         command: String,
     },
-    /// Claude Code hook entry points (read JSON on stdin).
+    /// Filter output you already captured: reads it on stdin, prints what to show the agent.
+    Pipe {
+        /// The command that produced the output (selects the filter).
+        #[arg(short = 'c', long)]
+        command: String,
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
+        exit_code: i32,
+    },
+    /// Agent hook: reads an event as JSON on stdin, prints the shortened output if any.
     Hook {
-        #[arg(value_enum)]
-        which: hook::Kind,
+        /// Ignored. An old installation that passes an event name must not fail,
+        /// because agents block a command when its hook reports an error.
+        #[arg(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        _ignored: Vec<String>,
     },
-    /// Install (or remove) the Claude Code hooks.
-    Init {
-        /// Settings file to edit (default: ~/.claude/settings.json).
-        #[arg(long)]
-        settings: Option<PathBuf>,
-        #[arg(long)]
-        uninstall: bool,
-    },
+    /// Print how to connect an agent. An agent can follow it by itself.
+    Guide,
     /// Show measured usage and estimated savings.
     Gain {
         #[arg(long)]
@@ -83,10 +85,10 @@ enum Cmd {
         #[arg(long)]
         addr: Option<String>,
     },
-    /// Start Claude Code through the proxy (starting the proxy if needed).
-    Claude {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
+    /// Start any command with its API base URLs pointing at the proxy (starting it if needed).
+    With {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
     },
 }
 
@@ -189,8 +191,23 @@ fn real_main() -> Result<i32> {
     }
     match cli.cmd {
         Cmd::Run { command } => Ok(ao_filters::runner::run(&command)?.exit_code),
-        Cmd::Hook { which } => {
-            hook::run(which);
+        Cmd::Pipe { command, exit_code } => {
+            let mut raw = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut raw)?;
+            let raw = String::from_utf8_lossy(&raw);
+            let took = Default::default();
+            print!(
+                "{}",
+                ao_filters::runner::filter(&command, &raw, Some(exit_code), took)
+            );
+            Ok(0)
+        }
+        Cmd::Guide => {
+            print!("{}", include_str!("../../../docs/integrations.md"));
+            Ok(0)
+        }
+        Cmd::Hook { .. } => {
+            hook::run();
             Ok(0)
         }
         Cmd::Proxy { bind, config } => {
@@ -212,20 +229,12 @@ fn real_main() -> Result<i32> {
                 .block_on(ao_proxy::serve(cfg, db))?;
             Ok(0)
         }
-        Cmd::Init {
-            settings,
-            uninstall,
-        } => {
-            init::run(settings, uninstall)?;
-            Ok(0)
-        }
         Cmd::Gain { json, days } => {
             gain::run(json, days)?;
             Ok(0)
         }
         Cmd::Show { id, lines, grep } => {
-            let db = ao_core::db::open()?;
-            let text = ao_core::blobs::get(&db, &id)?.with_context(|| {
+            let text = stored_output(&id)?.with_context(|| {
                 format!("no stored output with id {id} (expired or never stored)")
             })?;
             let text = match lines {
@@ -252,13 +261,24 @@ fn real_main() -> Result<i32> {
         Cmd::Filter { sub } => filter(sub),
         Cmd::Doctor => doctor::run(),
         Cmd::Health { addr } => Ok(launch::health(addr)),
-        Cmd::Claude { args } => launch::claude(args),
+        Cmd::With { command } => launch::with(command),
+    }
+}
+
+fn stored_output(id: &str) -> Result<Option<String>> {
+    if let Some(text) = ao_core::blobs::get(&ao_core::db::open_for_reading()?, id)? {
+        return Ok(Some(text));
+    }
+    // Saved by a command that ran inside an agent's sandbox.
+    match ao_core::db::open_spill_for_reading() {
+        Ok(db) => ao_core::blobs::get(&db, id),
+        Err(_) => Ok(None),
     }
 }
 
 fn memory(sub: MemCmd) -> Result<i32> {
     let cfg = ao_core::Config::load_default()?;
-    let db = ao_core::db::open()?;
+    let db = ao_core::db::open_for_reading()?;
     let root = project();
     match sub {
         MemCmd::Index => {
@@ -378,7 +398,9 @@ fn filter(sub: FilterCmd) -> Result<i32> {
         FilterCmd::Test { command, exit_code } => {
             let mut raw = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw)?;
-            let p = ao_filters::process::process(&set, None, &command, &raw, exit_code);
+            // Somewhere to "store" the original, so the preview shows real cuts.
+            let db = ao_core::db::open_at(std::path::Path::new(":memory:"))?;
+            let p = ao_filters::process::process(&set, Some(&db), &command, &raw, exit_code);
             print!("{}", p.text);
             eprintln!(
                 "\n[filter: {} | {} -> {} bytes]",

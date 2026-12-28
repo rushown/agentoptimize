@@ -25,6 +25,35 @@ pub fn db_path() -> PathBuf {
     data_dir().join("ao.db")
 }
 
+/// Private per-user directory used when an agent's sandbox makes `data_dir`
+/// read-only. It lives in a shared temp directory, so anything there that is not
+/// a directory only we can access is refused.
+#[cfg(unix)]
+pub fn spill_dir() -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let dir = std::env::temp_dir().join(format!("ao-{uid}"));
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let m = std::fs::symlink_metadata(&dir)?;
+    if m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0 {
+        Ok(dir)
+    } else {
+        Err(std::io::Error::other(format!(
+            "{} is not private to this user",
+            dir.display()
+        )))
+    }
+}
+
+#[cfg(not(unix))]
+pub fn spill_dir() -> std::io::Result<PathBuf> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// Create a directory readable only by the current user.
 pub fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;

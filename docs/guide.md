@@ -18,38 +18,9 @@ AO_PROJECTS=$HOME/code docker compose -f docker-compose.yml -f docker-compose.pr
 ```
 In a container, omitted output is fetched with `curl` against the proxy (`AO_RETRIEVE_HINT=http`, preset in the image) because the agent's `ao` binary cannot see the container's store. The image runs as a non-root user with a read-only root filesystem, all capabilities dropped, and publishes the port on loopback only. **Never publish it to a network**: the proxy forwards whatever credentials the client sends.
 
-## Use with Claude Code
+## Connect an agent
 
-```bash
-ao init                  # hooks: filter Bash output, refresh repo map at session start
-ao claude                # or: ANTHROPIC_BASE_URL=http://127.0.0.1:8787 claude
-```
-`ao init` edits `~/.claude/settings.json` (backup: `settings.json.ao-backup`) and is idempotent; `ao init --uninstall` removes only its own entries. Restart Claude Code afterwards.
-
-**Permissions.** Claude Code checks permission rules against the command a hook *returns*, so `ao` mirrors your rules itself: a command matching any `deny`/`ask` rule is never rewritten; one fully covered by `allow` rules is rewritten and allowed; anything else is rewritten and goes through the normal prompt (which will show `ao run -c '…'`).
-
-**Disable temporarily:** `AO_DISABLE=1 claude` (hook), or send header `x-ao-bypass: 1` (proxy).
-
-## Add another provider (e.g. DeepSeek)
-
-Any provider that speaks the Anthropic Messages API works with no translation layer. DeepSeek documents one at `https://api.deepseek.com/anthropic`; check the provider's current docs for model names.
-
-```toml
-# ~/.config/ao/ao.toml
-[providers.deepseek]
-base_url    = "https://api.deepseek.com/anthropic"
-api_key_env = "DEEPSEEK_API_KEY"
-
-[[routes]]                       # first match wins; nothing is routed without rules
-name     = "background-haiku-calls"
-provider = "deepseek"
-model    = "deepseek-v4-flash"
-[routes.when]
-model            = "claude-haiku*"
-has_tools        = false
-max_input_tokens = 8000
-```
-`export DEEPSEEK_API_KEY=…` in the shell that starts the proxy. Rule conditions: `model` (glob), `max_input_tokens`, `has_tools`, `last_user_regex`. Routed requests carry your prompt to that provider. Start narrow, compare quality, widen later; `ao gain` shows routed count and (with prices set) dollars saved.
+See [integrations.md](integrations.md), or run `ao guide`. To send one request through the proxy unmodified, add the header `x-ao-bypass: 1`.
 
 ## Grounded memory
 
@@ -64,7 +35,7 @@ ao memory render                                  # exactly what the model will 
 - The proxy renders memory once per conversation and then freezes it: changing it mid-conversation would make the provider re-bill the whole history. Notes saved now appear in the next conversation (or after compaction or a proxy restart).
 - Notes without `--file` are shown as unsourced leads. Keep notes to one claim, ≤600 bytes.
 - `ao run` records the exit code of test/build/lint commands against a fingerprint of the working tree (git HEAD + changed files). `ao memory list` shows whether it still holds; it is not injected into the prompt.
-- The model is told (in the injected guidelines) how to save notes itself.
+- Guidelines and memory injection are **off by default**: in the measured runs they cost more than they saved. Turn them on with `guidelines` and `inject_memory` under `[transform]`. With guidelines on, the model is told how to save notes itself.
 - **Dependency graph.** Indexing also records imports (Rust `mod`/`use` incl. workspace crates, Python, JS/TS relative imports) and resolves them to files in the index. Unresolvable/external imports are ignored.
   ```bash
   ao memory impact src/auth.rs        # who depends on it, nearest first, plus tests likely affected
@@ -92,19 +63,31 @@ Test it: `printf '…' | ao filter test "make release"`. Project-local filter fi
 
 Usage history is kept for `ledger_ttl_days` (default 365, `0` = forever).
 
+## Does it save money?
+
+`ao gain` estimates what it trimmed. It cannot see what would have happened without `ao`, including extra turns spent fetching trimmed text. To measure that with Claude Code:
+
+```bash
+scripts/compare.py path/to/repo tasks.json --runs 3
+```
+
+`tasks.json` is a list like `[{"prompt": "Fix the failing test", "check": "cargo test"}]`. Each task runs on a fresh copy of the repo, once through the proxy and once without it. It reports Claude Code's own cost figure, turns and pass rate. **These are real, billed sessions.** Use several tasks and runs: one pair is mostly noise.
+
+One measurement (2026-12-25, Claude Code with Sonnet, 3 tasks on this repo, 2 runs each way, everything passed): 26% cheaper with `ao` and injection off ($0.56 vs $0.76), 15% with it on ($0.63 vs $0.75). The sample is small, the repo is ours and the tasks produce noisy output, so treat it as a first reading, not a promise.
+
+The saving comes from the proxy. Replaying 1,993 recorded Claude Code commands through the hook (2026-12-28) shortened one of them, 0.08% of all output: that agent mostly piped output through `tail` or `grep` itself, which the hook leaves alone. It helps more with agents that run plain `cargo test` or `npm install`.
+
 ## Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| `ao doctor` says hooks missing | run `ao init`, restart Claude Code |
-| Prompts on every command | your allow rules don't cover that command; see Permissions above |
-| 502 `env var … is not set` | export the provider key where the *proxy* runs (compose: `.env` file) |
+| Command output is not shortened | the hook is in the agent's settings and the agent was restarted; `ao filter list` shows which commands have a filter |
 | Cache hit ratio low | something else rewrites the prefix; try `x-ao-bypass: 1` to compare |
 | Need the omitted output | `ao show <id> [--lines A-B]` / `curl -s '127.0.0.1:8787/ao/blob/<id>?lines=A-B'` (kept 7 days after last use, 512 MiB cap) |
 | 403 `unexpected Host or Origin header` | the agent reaches the proxy by a host name other than `localhost`: set `server.public_url` to that URL |
 | A server started inside a filtered command dies on its next write | `ao run` stops reading once the command itself exits; redirect the server's output to a file |
 | Memory block empty in Docker | project not mounted at its host path (see Docker) |
-| Proxy log | `~/.local/share/ao/proxy.log` (when started by `ao claude`); `RUST_LOG=debug` |
+| Proxy log | `~/.local/share/ao/proxy.log` (when started by `ao with`); `RUST_LOG=debug` |
 
 ## Uninstall
-`ao init --uninstall`, stop the proxy, delete `~/.local/share/ao` and `~/.config/ao`.
+Stop the proxy, delete `~/.local/share/ao`, `~/.config/ao` and `/tmp/ao-<your user id>`. Remove anything you added to your agents.

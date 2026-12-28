@@ -1,5 +1,6 @@
 target
 .git
 *.db*
-docs
+docs/*
+!docs/integrations.md
 .github

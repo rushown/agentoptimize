@@ -56,19 +56,12 @@ pub fn health(addr: Option<String>) -> i32 {
     }
 }
 
-pub fn claude(args: Vec<String>) -> Result<i32> {
-    let cfg = ao_core::Config::load_default()?;
+/// Base URL of the running proxy, starting it if needed.
+fn ensure_proxy(cfg: &ao_core::Config) -> Result<String> {
     let addr = local(&cfg.server.bind);
     let ours = env!("CARGO_PKG_VERSION");
     if let Some(v) = probe(&addr).filter(|v| v != ours) {
         eprintln!("ao: the running proxy is v{v} but this is v{ours}; restart it to update");
-    }
-    let base = format!("http://{addr}");
-    if std::env::var("ANTHROPIC_BASE_URL").is_ok_and(|u| u.trim_end_matches('/') != base) {
-        eprintln!(
-            "ao: ignoring ANTHROPIC_BASE_URL; the proxy forwards to {} (set server.upstream to change that)",
-            cfg.server.upstream
-        );
     }
     if !healthy(&addr) {
         let exe = std::env::current_exe()?;
@@ -99,12 +92,32 @@ pub fn claude(args: Vec<String>) -> Result<i32> {
         }
         eprintln!("ao: started proxy on http://{addr}");
     }
-    let mut cmd = std::process::Command::new("claude");
-    cmd.args(args).env("ANTHROPIC_BASE_URL", &base);
+    Ok(format!("http://{addr}"))
+}
+
+/// Run any agent with the usual base-URL variables pointing at the proxy.
+pub fn with(command: Vec<String>) -> Result<i32> {
+    use ao_proxy::server::{GEMINI_PREFIX, OPENAI_PREFIX};
+    let cfg = ao_core::Config::load_default()?;
+    let (program, args) = command.split_first().context("no command given")?;
+    let base = ensure_proxy(&cfg)?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    for (var, prefix, key) in [
+        ("ANTHROPIC_BASE_URL", "", "upstream"),
+        ("OPENAI_BASE_URL", OPENAI_PREFIX, "openai_upstream"),
+        ("GOOGLE_GEMINI_BASE_URL", GEMINI_PREFIX, "gemini_upstream"),
+    ] {
+        let url = format!("{base}{prefix}");
+        if std::env::var(var).is_ok_and(|u| u.trim_end_matches('/') != url) {
+            eprintln!("ao: replacing {var}; to forward somewhere else, set server.{key}");
+        }
+        cmd.env(var, url);
+    }
     #[cfg(unix)]
     {
         let err = std::os::unix::process::CommandExt::exec(&mut cmd);
-        bail!("could not exec `claude`: {err}");
+        bail!("could not exec `{program}`: {err}");
     }
     #[cfg(not(unix))]
     {

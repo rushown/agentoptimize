@@ -108,6 +108,7 @@ max_lines = 150
 
 [filters.curl]
 match_command = '^(curl|wget|http)\b'
-strip_lines_matching = ['^\s*%\s+Total', '^\s*Dload', '^\s*\d+\s+\d+\s+\d+\s+\d+\s+\d+']
+strip_lines_matching = ['^\s*%\s+Total', '^\s*Dload', # A progress row ends in time fields; rows of plain numbers are real data.
+  '^\s*\d+\s+[\d.]+[kMGT]?\s+\d+\s.*(--:--:--|\d+:\d\d:\d\d)\s+(--:--:--|\d+:\d\d:\d\d)']
 truncate_lines_at = 500
 max_lines = 200

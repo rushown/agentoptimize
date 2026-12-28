@@ -34,7 +34,10 @@ pub fn process(
         }
         None => {
             let (o, n) = text::head_tail(&normalized, GENERIC_HEAD, GENERIC_TAIL, GENERIC_LINE_CAP);
-            (o, n > 0, None)
+            let long = normalized
+                .split('\n')
+                .any(|l| l.chars().count() > GENERIC_LINE_CAP);
+            (o, n > 0 || long, None)
         }
     };
     // Never make things worse, and never hide a failure behind a smaller blob.
@@ -48,21 +51,23 @@ pub fn process(
     }
     let mut blob_id = None;
     if omitted {
-        if let Some(db) = db {
-            if let Ok(id) = ao_core::blobs::put(db, "command", raw) {
+        match db.map(|db| ao_core::blobs::put(db, "command", raw)) {
+            Some(Ok(id)) => {
                 out.push_str(&format!(
                     "\n[ao: output truncated — full text: `ao show {id}` (part: `--lines A-B`, search: `--grep PATTERN`)]"
                 ));
                 blob_id = Some(id);
             }
+            // Nowhere to keep the original, so cutting would lose it for good.
+            _ => out = normalized,
         }
     }
-    if out.len() >= raw_bytes + 200 {
+    if out.len() >= raw_bytes {
         return Processed {
             text: raw.to_string(),
             filter: name,
             raw_bytes,
-            blob_id,
+            blob_id: None,
         };
     }
     Processed {
@@ -87,6 +92,14 @@ mod tests {
         let p = process(&set, None, "echo hi", "hello\nworld", 0);
         assert_eq!(p.text, "hello\nworld");
         assert!(p.filter.is_none());
+    }
+
+    #[test]
+    fn nothing_is_cut_when_the_original_cannot_be_stored() {
+        let set = FilterSet::builtin_only();
+        let big: String = (0..2000).map(|i| format!("row {i}\n")).collect();
+        let p = process(&set, None, "some-tool", &big, 0);
+        assert!(p.text.contains("row 1000") && !p.text.contains("[ao:"));
     }
 
     #[test]

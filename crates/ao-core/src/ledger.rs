@@ -46,17 +46,15 @@ pub struct RequestRecord {
     pub added_est: u64,
     pub edits_saved_usd: Option<f64>,
     pub cost_usd: Option<f64>,
-    pub baseline_usd: Option<f64>,
-    pub routed: bool,
     pub stream: bool,
 }
 
 pub fn record_request(db: &Db, r: &RequestRecord) -> Result<()> {
     lock(db).execute(
         "INSERT INTO requests(ts, project, model_in, model_out, provider, status, input_tokens,
-           output_tokens, cache_read, cache_write, saved_est, added_est, cost_usd, baseline_usd,
-           routed, stream, saved_new, edits_saved_usd)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+           output_tokens, cache_read, cache_write, saved_est, added_est, cost_usd,
+           stream, saved_new, edits_saved_usd)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
         params![
             crate::now_secs(),
             r.project,
@@ -71,8 +69,6 @@ pub fn record_request(db: &Db, r: &RequestRecord) -> Result<()> {
             r.saved_est as i64,
             r.added_est as i64,
             r.cost_usd,
-            r.baseline_usd,
-            r.routed as i64,
             r.stream as i64,
             r.saved_new as i64,
             r.edits_saved_usd
@@ -111,9 +107,7 @@ pub struct Summary {
     /// The same blocks again, on every later request that would have re-sent them.
     pub tool_result_resend_avoided_tokens_est: u64,
     pub injected_tokens_est: u64,
-    pub routed_requests: u64,
     pub cost_usd: Option<f64>,
-    pub routing_saved_usd: Option<f64>,
     /// Trimming minus injected blocks, at cache-aware prices. Can be negative.
     pub edits_saved_usd: Option<f64>,
 }
@@ -142,16 +136,14 @@ pub fn summary(db: &Db, since: i64) -> Result<Summary> {
         i64,
         i64,
         i64,
-        i64,
-        Option<f64>,
         Option<f64>,
         Option<f64>,
     ) = conn.query_row(
         "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
                     COALESCE(SUM(cache_read),0), COALESCE(SUM(cache_write),0),
                     COALESCE(SUM(saved_est),0), COALESCE(SUM(added_est),0),
-                    COALESCE(SUM(routed),0), COALESCE(SUM(saved_new),0),
-                    SUM(cost_usd), SUM(CASE WHEN routed=1 THEN baseline_usd - cost_usd END), SUM(edits_saved_usd)
+                    COALESCE(SUM(saved_new),0),
+                    SUM(cost_usd), SUM(edits_saved_usd)
              FROM requests WHERE ts >= ?1",
         [since],
         |r| {
@@ -166,8 +158,6 @@ pub fn summary(db: &Db, since: i64) -> Result<Summary> {
                 r.get(7)?,
                 r.get(8)?,
                 r.get(9)?,
-                r.get(10)?,
-                r.get(11)?,
             ))
         },
     )?;
@@ -176,13 +166,11 @@ pub fn summary(db: &Db, since: i64) -> Result<Summary> {
     s.output_tokens = row.2 as u64;
     s.cache_read_tokens = row.3 as u64;
     s.cache_write_tokens = row.4 as u64;
-    s.tool_result_saved_tokens_est = row.8 as u64;
-    s.tool_result_resend_avoided_tokens_est = (row.5 - row.8).max(0) as u64;
+    s.tool_result_saved_tokens_est = row.7 as u64;
+    s.tool_result_resend_avoided_tokens_est = (row.5 - row.7).max(0) as u64;
     s.injected_tokens_est = row.6 as u64;
-    s.routed_requests = row.7 as u64;
-    s.cost_usd = row.9;
-    s.routing_saved_usd = row.10;
-    s.edits_saved_usd = row.11;
+    s.cost_usd = row.8;
+    s.edits_saved_usd = row.9;
     let prompt = s.input_tokens + s.cache_read_tokens + s.cache_write_tokens;
     s.cache_hit_ratio = if prompt == 0 {
         0.0
