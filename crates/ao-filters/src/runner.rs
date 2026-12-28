@@ -173,7 +173,7 @@ pub fn filter(command: &str, raw: &str, code: Option<i32>, took: Duration) -> St
     };
     let db = main.as_ref().or(spill.as_ref());
     let mut p = process::process(&set, db, command, raw, code.unwrap_or(1));
-    if !p.text.ends_with('\n') && !p.text.is_empty() {
+    if raw.ends_with('\n') && !p.text.ends_with('\n') && !p.text.is_empty() {
         p.text.push('\n');
     }
 

@@ -111,7 +111,7 @@ To turn the hook off for one session, start the agent with `AO_DISABLE=1`. To sk
 
 - The proxy has no password. On Linux it refuses local connections from other users of the machine (`server.allow_other_users = true` turns that off); on macOS they can reach it. Never expose it to a network.
 - Cache breakpoints apply to Anthropic-format requests only.
-- The hook skips failed commands, pipes, redirects, `cd`, background and multi-line commands.
+- The hook skips failed commands, pipes, redirects to files, `$` substitutions and background jobs. It also skips a command line that mixes in other output (`cat a.rs; cargo test`), because the filter would apply to that too. `cd sub && cargo test 2>&1` is fine.
 - A server left running by a filtered command may die on its next write unless its output goes to a file.
 - The symbol map and dependency graph use patterns, not a real parser, so they can miss things. Go imports are not graphed.
 - Notes catch outdated facts about your repository. They don't make the model's reasoning correct.

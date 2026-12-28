@@ -75,6 +75,8 @@ scripts/compare.py path/to/repo tasks.json --runs 3
 
 One measurement (2026-12-25, Claude Code with Sonnet, 3 tasks on this repo, 2 runs each way, everything passed): 26% cheaper with `ao` and injection off ($0.56 vs $0.76), 15% with it on ($0.63 vs $0.75). The sample is small, the repo is ours and the tasks produce noisy output, so treat it as a first reading, not a promise.
 
+The saving comes from the proxy. Replaying 1,993 recorded Claude Code commands through the hook (2026-12-28) shortened one of them, 0.08% of all output: that agent mostly piped output through `tail` or `grep` itself, which the hook leaves alone. It helps more with agents that run plain `cargo test` or `npm install`.
+
 ## Troubleshooting
 
 | Symptom | Check |

@@ -62,12 +62,12 @@ pub fn process(
             _ => out = normalized,
         }
     }
-    if out.len() >= raw_bytes + 200 {
+    if out.len() >= raw_bytes {
         return Processed {
             text: raw.to_string(),
             filter: name,
             raw_bytes,
-            blob_id,
+            blob_id: None,
         };
     }
     Processed {

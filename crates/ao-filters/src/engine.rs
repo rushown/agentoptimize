@@ -193,7 +193,25 @@ const BUILTIN: &str = include_str!("../filters/builtin.toml");
 
 fn segment_splitter() -> &'static Regex {
     static R: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    R.get_or_init(|| Regex::new(r"&&|\|\||;").unwrap())
+    R.get_or_init(|| Regex::new(r"&&|\|\||;|\n").unwrap())
+}
+
+/// `2>&1` and `2>/dev/null`: they add no output that a filter does not expect.
+fn harmless_redirect() -> &'static Regex {
+    static R: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\s2>(?:&1|\s?/dev/null)(\s|;|$)").unwrap())
+}
+
+/// Parts of a command line that print nothing when they succeed.
+fn is_silent(segment: &str) -> bool {
+    let mut words = segment.split_whitespace();
+    match words.next() {
+        None => true,
+        Some("cd") => words.next() != Some("-"), // `cd -` prints the folder
+        Some("export" | "set") => words.next().is_some(), // alone, they list variables
+        Some("sleep" | "true" | ":") => true,
+        Some(w) => w.starts_with('#'),
+    }
 }
 
 fn env_prefix() -> &'static Regex {
@@ -259,38 +277,36 @@ impl FilterSet {
         None
     }
 
-    /// Whether the hook may safely wrap `command` in `ao run`.
+    /// Whether the hook may filter the output of `command` after it has run.
     ///
-    /// Deliberately conservative: only plain finite commands that a filter
-    /// knows. Anything that could change shell state, stream interactively or
-    /// whose output is piped/redirected is left alone.
+    /// The filter sees the output of the whole command line, so every part that
+    /// prints must belong to the same filter: `cat a.rs; cargo test` is left alone
+    /// because the file's contents would be filtered too. Pipes, redirects to
+    /// files, substitutions and background jobs are left alone as well.
     pub fn should_filter(&self, command: &str) -> bool {
-        let c = command.trim();
-        if c.is_empty() || c.starts_with("ao ") || c.contains("ao run") {
+        let c = harmless_redirect().replace_all(command.trim(), "$1");
+        if c.contains("ao run") || c.contains(['>', '<', '`', '$']) {
             return false;
         }
-        if c.contains(['|', '>', '<', '\n', '`', '$']) || c.replace("&&", "").contains('&') {
+        let rest = c.replace("&&", "").replace("||", "");
+        if rest.contains(['|', '&']) {
             return false;
         }
-        for seg in segment_splitter().split(c) {
-            let first = seg.split_whitespace().next().unwrap_or("");
-            if matches!(
-                first,
-                "cd" | "export"
-                    | "source"
-                    | "."
-                    | "pushd"
-                    | "popd"
-                    | "unset"
-                    | "alias"
-                    | "set"
-                    | "exec"
-                    | "eval"
-            ) {
+        let mut found: Option<&str> = None;
+        for seg in segment_splitter().split(&c) {
+            let seg = env_prefix().replace(seg.trim(), "");
+            if is_silent(&seg) {
+                continue;
+            }
+            let Some(f) = self.filters.iter().find(|f| f.command.is_match(&seg)) else {
+                return false;
+            };
+            if found.is_some_and(|name| name != f.name) {
                 return false;
             }
+            found = Some(&f.name);
         }
-        self.find(c).is_some()
+        found.is_some()
     }
 }
 
@@ -322,13 +338,22 @@ mod tests {
     }
 
     #[test]
-    fn wrap_rules_are_conservative() {
+    fn hook_rules_leave_other_output_alone() {
         let set = FilterSet::builtin_only();
         assert!(set.should_filter("cargo test"));
-        assert!(set.should_filter("git status && cargo build"));
+        assert!(set.should_filter("cd sub && cargo test"));
+        assert!(set.should_filter("cd sub\nCI=1 cargo test 2>&1"));
+        assert!(set.should_filter("cargo build 2>/dev/null; cargo test"));
+        // The filter would also be applied to the other command's output.
+        assert!(!set.should_filter("git status && cargo build"));
+        assert!(!set.should_filter("cat a.rs; cargo test"));
+        assert!(!set.should_filter("cargo test && cat a.rs"));
+        assert!(!set.should_filter("cd - && cargo test"));
+        assert!(!set.should_filter("cd sub"));
+        assert!(!set.should_filter("cargo test 2>err.txt"));
+        assert!(!set.should_filter("cargo test 2>&1 | tail"));
         assert!(!set.should_filter("cargo test | tee out.txt"));
         assert!(!set.should_filter("cargo test > out.txt"));
-        assert!(!set.should_filter("cd sub && cargo test"));
         assert!(!set.should_filter("cargo run &"));
         assert!(!set.should_filter("ao run -c 'cargo test'"));
         assert!(!set.should_filter("echo hi"));

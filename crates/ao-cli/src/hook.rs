@@ -61,7 +61,9 @@ fn post_tool_use(v: &Value, set: &FilterSet, filter: Filter) -> Option<Value> {
         {
             return None;
         }
-        let text = filter(command, raw, Some(0));
+        // After `;`, `||` or a new line, success says nothing about the earlier parts.
+        let sure = !command.trim().contains([';', '\n']) && !command.contains("||");
+        let text = filter(command, raw, sure.then_some(0));
         let mut updated = response.clone();
         updated["stdout"] = json!(text);
         return (text.len() < raw.len()).then(|| {
@@ -114,6 +116,19 @@ mod tests {
             out["hookSpecificOutput"]["updatedToolOutput"],
             json!({"stdout":"Some(0)","stderr":"e","interrupted":false,"isImage":false})
         );
+    }
+
+    #[test]
+    fn success_is_only_assumed_when_every_part_succeeded() {
+        let code = |command| {
+            let r = json!({"stdout":"a long output"});
+            let out = go(command, r, json!({})).unwrap();
+            out["hookSpecificOutput"]["updatedToolOutput"]["stdout"].clone()
+        };
+        assert_eq!(code("cd a && cargo test"), "Some(0)");
+        assert_eq!(code("cargo test; cd a"), "None");
+        assert_eq!(code("cargo test || true"), "None");
+        assert_eq!(code("cargo test\ncd a"), "None");
     }
 
     #[test]
